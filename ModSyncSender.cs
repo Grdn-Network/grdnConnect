@@ -118,7 +118,9 @@ public class ModSyncSender : MonoBehaviour
         }
         catch (Exception e)
         {
-            WarnClassifierUnavailable("it threw: " + e.Message);
+            // Invoke wraps whatever the target threw in a
+            // TargetInvocationException, whose own message names nothing.
+            WarnClassifierUnavailable("it threw: " + (e.InnerException ?? e).Message);
             return "required";
         }
     }
