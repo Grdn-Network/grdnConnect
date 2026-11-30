@@ -6,24 +6,20 @@ to the bot or to the host's HTTP listener.
 
 ## The host
 
-The mod runs a small HTTP listener on port 7230. It only accepts local
-connections, so nothing on the network can reach it. `cloudflared` runs on the
+The mod runs a small HTTP listener on port 7230. It only answers requests
+from the same PC; anything else on the network is refused. `cloudflared` runs on the
 same PC and dials it locally, which makes the tunnel the only way in from
 outside. Put Cloudflare Access in front of the tunnel so only the bot gets
 through. See [cloudflare-access.md](cloudflare-access.md).
 
 When you run `/session start`, the bot posts the session config to
-`https://<host>-connect.<domain>/session-config`. That's the bot URL, two tokens
+`https://<host>-connect.<domain>/session-config`. That's the bot URL, a token
 minted for this session, and the crew voice channels.
 
 The host token stays on the host and is the only credential in play. Clients are
 given no token and no bot URL: when a client needs the bot, it asks the host over
 the multiplayer packet channel and the host makes the call. The host only accepts
 a short list of routes for that, in `BotCall.cs`.
-
-The bot also sends a weaker `clientSecret`. Nothing receives it: the mod
-discards it on arrival, and no client is handed it by any path. It is left over
-from the model where clients called the bot themselves.
 
 ## Clients
 
@@ -59,14 +55,16 @@ Nothing, if you're on the GRDN bot. Install the mod and the bot fills in the
 rest at `/session start`.
 
 If you run your own bot, put its URL and secret in `connect.cfg` next to the
-mod. Radio channels go there too. Everything else stays in the UMM settings
+mod. The URL has to be https, or a loopback address for a bot on the same PC;
+anything else is ignored. Radio channels go there too. Everything else stays in the UMM settings
 screen, because those apply straight away and you change them mid-session.
 
 Run `connect.reload` in the in-game console after editing `connect.cfg`.
 
 ## Ports
 
-Only 7230, and only on localhost. Don't forward it. If you did before, undo it.
+Only 7230. The listener answers only this PC, but the port is open on your local
+network, so don't forward it. If you did before, undo it.
 
 ## What polls what
 
