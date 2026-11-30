@@ -6,8 +6,8 @@ to the bot or to the host's HTTP listener.
 
 ## The host
 
-The mod runs a small HTTP listener on port 7230. It only accepts local
-connections, so nothing on the network can reach it. `cloudflared` runs on the
+The mod runs a small HTTP listener on port 7230. It only answers requests
+from the same PC; anything else on the network is refused. `cloudflared` runs on the
 same PC and dials it locally, which makes the tunnel the only way in from
 outside. Put Cloudflare Access in front of the tunnel so only the bot gets
 through. See [cloudflare-access.md](cloudflare-access.md).
@@ -63,7 +63,8 @@ Run `connect.reload` in the in-game console after editing `connect.cfg`.
 
 ## Ports
 
-Only 7230, and only on localhost. Don't forward it. If you did before, undo it.
+Only 7230. The listener answers only this PC, but the port is open on your local
+network, so don't forward it. If you did before, undo it.
 
 ## What polls what
 
