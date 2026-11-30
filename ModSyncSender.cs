@@ -20,6 +20,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using UnityEngine;
@@ -162,7 +163,17 @@ public class ModSyncSender : MonoBehaviour
     {
         string secret = GRDNConnectBehaviour.ActiveBotSecret ?? "";
         string url    = botUrl + "/mod-sync";
-        string json   = BuildScanJson(out int count);
+
+        var included = new List<UnityModManager.ModEntry>();
+        var category = new Dictionary<string, string>();
+        ClassifyMods(included, category);
+
+        // Links are resolved before the body is built, because a mod whose
+        // HomePage gives nothing usable needs its manifest fetched first.
+        var links = new Dictionary<string, string>();
+        yield return ResolveLinks(included, links);
+
+        string json = BuildScanJson(included, category, links, out int count);
 
         Main.ModEntry.Logger.Log($"[ModSync] Sending scan of {count} mod(s) to {url}");
         byte[] raw = Encoding.UTF8.GetBytes(json);
@@ -185,15 +196,15 @@ public class ModSyncSender : MonoBehaviour
         }
     }
 
-    // ── Build { "mods": [ { id, name, version, url, category }, ... ] } ──────────
-    private static string BuildScanJson(out int count)
+    // ── Classify every enabled mod ──────────────────────────────────
+    // Classification runs over the whole scan before anything is emitted, because
+    // a mod's category can still change once every other mod's requirements are
+    // known.
+    private static void ClassifyMods(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> category)
     {
         _loggedClassifierFailure = false;
-
-        // Classify first, emit second, because a mod's category can still change
-        // once every other mod's requirements are known.
-        var included = new List<UnityModManager.ModEntry>();
-        var category = new Dictionary<string, string>();
 
         foreach (var entry in UnityModManager.modEntries)
         {
@@ -210,6 +221,15 @@ public class ModSyncSender : MonoBehaviour
         }
 
         PromoteRequirements(included, category);
+    }
+
+    // ── Build { "mods": [ { id, name, version, url, category }, ... ] } ──────────
+    private static string BuildScanJson(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> category,
+        Dictionary<string, string> links,
+        out int count)
+    {
 
         count = 0;
         var sb = new StringBuilder();
@@ -221,7 +241,7 @@ public class ModSyncSender : MonoBehaviour
             string id      = entry.Info.Id;
             string name    = string.IsNullOrEmpty(entry.Info.DisplayName) ? id : entry.Info.DisplayName;
             string version = entry.Info.Version ?? "";
-            string url     = TrustedUrl(entry.Info.HomePage);
+            string url     = links.TryGetValue(id, out string link) ? link : "";
 
             if (!first) sb.Append(",");
             first = false;
@@ -282,6 +302,244 @@ public class ModSyncSender : MonoBehaviour
             Main.ModEntry.Logger.Log(
                 "[ModSync] Promoted to required as a dependency: "
                 + string.Join(", ", promoted.ToArray()));
+    }
+
+    private class LinkResult
+    {
+        public string Url;
+        public string Reason = "no release matched";
+    }
+
+    // A mod's own HomePage is used when it points somewhere trusted. Otherwise its
+    // UMM Repository manifest is fetched, and the release whose id and version both
+    // match the installed mod supplies the link.
+    //
+    // The manifest may be hosted anywhere, so nothing in it is trusted except a
+    // DownloadUrl that still passes TrustedUrl. A manifest that is slow, missing or
+    // unreadable leaves that mod without a link and nothing else.
+    //
+    // The host fetches these, never the bot, so the bot follows no URL a host
+    // supplied.
+    private IEnumerator ResolveLinks(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> links)
+    {
+        foreach (var entry in included)
+        {
+            string id   = entry.Info.Id;
+            string home = TrustedUrl(entry.Info.HomePage);
+
+            if (!string.IsNullOrEmpty(home))
+            {
+                links[id] = home;
+                continue;
+            }
+
+            string manifest = entry.Info.Repository;
+            if (string.IsNullOrEmpty(manifest)
+                || !manifest.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                links[id] = "";
+                LogNoLink(id, "it has no usable HomePage and no https Repository");
+                continue;
+            }
+
+            var found = new LinkResult();
+            yield return FetchManifestLink(manifest, id, entry.Info.Version ?? "", found);
+
+            links[id] = found.Url ?? "";
+            if (string.IsNullOrEmpty(links[id])) LogNoLink(id, found.Reason);
+        }
+    }
+
+    private IEnumerator FetchManifestLink(
+        string manifestUrl, string modId, string version, LinkResult result)
+    {
+        using (var req = UnityWebRequest.Get(manifestUrl))
+        {
+            req.timeout = RequestTimeoutSeconds;
+            yield return req.SendWebRequest();
+
+            if (req.error != null)
+            {
+                result.Reason = "its manifest could not be read: " + req.error;
+                yield break;
+            }
+
+            List<Dictionary<string, string>> releases =
+                ReadReleases(req.downloadHandler.text);
+
+            if (releases.Count == 0)
+            {
+                result.Reason = "its manifest lists no releases";
+                yield break;
+            }
+
+            foreach (Dictionary<string, string> rel in releases)
+            {
+                string relId, relVersion, download;
+                rel.TryGetValue("Id", out relId);
+                rel.TryGetValue("Version", out relVersion);
+                rel.TryGetValue("DownloadUrl", out download);
+
+                if (!string.Equals(relId, modId, StringComparison.Ordinal)) continue;
+                if (!string.Equals(relVersion, version, StringComparison.Ordinal)) continue;
+
+                // A different version's link would mislead, since the preset is
+                // matched on version.
+                string trusted = TrustedUrl(download);
+                if (string.IsNullOrEmpty(trusted))
+                {
+                    result.Reason = "its download link is not on github or nexus";
+                    yield break;
+                }
+
+                result.Url = trusted;
+                yield break;
+            }
+
+            result.Reason = "its manifest lists no release for version " + version;
+        }
+    }
+
+    private static void LogNoLink(string modId, string reason)
+    {
+        Main.ModEntry.Logger.Log($"[ModSync] No link for {modId}: {reason}.");
+    }
+
+    // Reader for the one manifest shape UMM repositories use:
+    //   { "Releases": [ { "Id": .., "Version": .., "DownloadUrl": .. }, ... ] }
+    //
+    // UnityEngine.JsonUtility is forwarded from a Unity module this project does
+    // not reference, so the fields are read here instead. Deliberately not a
+    // general JSON parser: it returns the string fields of each object in the
+    // Releases array and is used for nothing else.
+    //
+    // Strings are read with escapes honoured, so a brace or a bracket inside a
+    // value cannot end an object early, and a non-string value is skipped rather
+    // than mistaken for the next key.
+    private static List<Dictionary<string, string>> ReadReleases(string text)
+    {
+        var releases = new List<Dictionary<string, string>>();
+        if (string.IsNullOrEmpty(text)) return releases;
+
+        int i = text.IndexOf("\"Releases\"", StringComparison.Ordinal);
+        if (i < 0) return releases;
+
+        i = text.IndexOf('[', i);
+        if (i < 0) return releases;
+
+        Dictionary<string, string> current = null;
+        string pendingKey = null;
+        int depth = 0;
+
+        for (i++; i < text.Length; i++)
+        {
+            char c = text[i];
+
+            if (c == '\"')
+            {
+                bool isValue = PrecededByColon(text, i);
+                string s = ReadJsonString(text, ref i);
+
+                if (depth != 1) continue;
+
+                if (isValue)
+                {
+                    if (current != null && pendingKey != null) current[pendingKey] = s;
+                    pendingKey = null;
+                }
+                else
+                {
+                    pendingKey = s;
+                }
+                continue;
+            }
+
+            if (c == '{')
+            {
+                depth++;
+                if (depth == 1)
+                {
+                    current = new Dictionary<string, string>();
+                    pendingKey = null;
+                }
+                continue;
+            }
+
+            if (c == '}')
+            {
+                depth--;
+                if (depth == 0 && current != null)
+                {
+                    releases.Add(current);
+                    current = null;
+                }
+                continue;
+            }
+
+            if (c == ']' && depth == 0) break;
+        }
+
+        return releases;
+    }
+
+    // True when the nearest non-space character before this quote is a colon, so
+    // the string about to be read is a value rather than a key.
+    private static bool PrecededByColon(string text, int quote)
+    {
+        for (int j = quote - 1; j >= 0; j--)
+        {
+            char c = text[j];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            return c == ':';
+        }
+        return false;
+    }
+
+    // Reads a JSON string that starts at the opening quote and leaves the index on
+    // the closing quote.
+    private static string ReadJsonString(string text, ref int i)
+    {
+        var sb = new StringBuilder();
+
+        for (i++; i < text.Length; i++)
+        {
+            char c = text[i];
+
+            if (c == '\\')
+            {
+                i++;
+                if (i >= text.Length) break;
+
+                char e = text[i];
+                switch (e)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'b': sb.Append('\b'); break;
+                    case 'f': sb.Append('\f'); break;
+                    case 'u':
+                        int code;
+                        if (i + 4 < text.Length
+                            && int.TryParse(text.Substring(i + 1, 4), NumberStyles.HexNumber,
+                                            CultureInfo.InvariantCulture, out code))
+                        {
+                            sb.Append((char)code);
+                            i += 4;
+                        }
+                        break;
+                    default: sb.Append(e); break; // covers escaped quote, slash, backslash
+                }
+                continue;
+            }
+
+            if (c == '\"') return sb.ToString();
+            sb.Append(c);
+        }
+
+        return sb.ToString();
     }
 
     // Only pass through github / nexus homepages; the bot keeps its curated link
