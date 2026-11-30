@@ -18,7 +18,7 @@ In UMM's settings for GRDN Connect. All of them apply straight away.
 |---|---|---|
 | Network Port | 7230 | The local port your tunnel connects to. Change it only if 7230 is taken, then point the tunnel at the new port. |
 | Live Train Board | on | Sends which jobs each loco is working, for the train board. Off: the board lists locos with no jobs, and crews use `/assign`. |
-| Relaxed Job Completion | off | If `/complete` fails because the cars aren't on the job's exact track, the mod moves them onto it and tries again. Meant for cars already at the destination station. |
+| Relaxed Job Completion | on | If `/complete` fails because the cars aren't on the job's exact track, the mod moves them onto it and tries again. Meant for cars already at the destination station. |
 | Realistic Radio | off | You have to be in a loco to switch Discord voice channel with the radio. |
 | Verbose Logging | off | Extra per-job and per-request log lines. Leave it off during ops. Errors and warnings always log. |
 
