@@ -174,8 +174,8 @@ internal static class HostConfig
 		sb.AppendLine("# pushed its config. On the GRDN bot these are filled in automatically at");
 		sb.AppendLine("# /session start and forwarded to clients, so you can leave this file alone.");
 		sb.AppendLine("#");
-		sb.AppendLine("# Everything else (port, live train board, relaxed completion, interchange");
-		sb.AppendLine("# mode, realistic radio, verbose logging) is in the UMM settings GUI, because");
+		sb.AppendLine("# Everything else (port, live train board, relaxed completion,");
+		sb.AppendLine("# realistic radio, verbose logging) is in the UMM settings GUI, because");
 		sb.AppendLine("# those apply live and are meant to be changed mid-session.");
 		sb.AppendLine("#");
 		sb.AppendLine("# Reload after editing with 'connect.reload' in the in-game console.");
