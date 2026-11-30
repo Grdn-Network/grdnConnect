@@ -9,7 +9,7 @@ public class Settings : UnityModManager.ModSettings, IDrawable
     public bool LiveTrainBoardEnabled = true;
 
     [Draw("Relaxed Job Completion — /complete works at destination station, not just the exact track")]
-    public bool RelaxedJobCompletion = false;
+    public bool RelaxedJobCompletion = true;
 
     // ── Radio / Discord VC integration ────────────────────────────────────────
     // Requires CommsRadioAPI mod to be installed for the radio UI to appear.
