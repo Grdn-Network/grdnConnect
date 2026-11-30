@@ -40,6 +40,10 @@ public class ModSyncSender : MonoBehaviour
     // Real manifests are about 1 KB.
     private const int MaxManifestBytes = 64 * 1024;
 
+    // How long the scan waits for the pool threads. A real parse is a fraction of
+    // a millisecond, so this only ever fires if a worker died.
+    private const float ParseWaitSeconds = 5f;
+
     private void Awake() => Instance = this;
 
     // ── Reflection cache for Multiplayer.API.ModCompatibilityManager ────────────
@@ -365,7 +369,7 @@ public class ModSyncSender : MonoBehaviour
             job.Operation       = job.Request.SendWebRequest();
         }
 
-        yield return WaitFor(jobs, true);
+        yield return WaitForRequests(jobs);
 
         // The body is copied here because UnityWebRequest may only be touched on
         // the main thread. Decoding and parsing it happen on a pool thread.
@@ -407,7 +411,7 @@ public class ModSyncSender : MonoBehaviour
             ThreadPool.QueueUserWorkItem(ParseManifest, job);
         }
 
-        if (anyQueued) yield return WaitFor(jobs, false);
+        if (anyQueued) yield return WaitForParses(jobs);
 
         foreach (LinkJob job in jobs)
         {
@@ -433,9 +437,10 @@ public class ModSyncSender : MonoBehaviour
         }
     }
 
-    // Waits for every request to finish, or for every parse to finish. One frame
-    // per poll either way, which is why the fetches are started together.
-    private static IEnumerator WaitFor(List<LinkJob> jobs, bool requests)
+    // One frame per poll, which is why the requests are started together rather
+    // than awaited one at a time. Each request carries its own timeout, so this
+    // loop needs no deadline of its own.
+    private static IEnumerator WaitForRequests(List<LinkJob> jobs)
     {
         while (true)
         {
@@ -443,19 +448,58 @@ public class ModSyncSender : MonoBehaviour
 
             foreach (LinkJob job in jobs)
             {
-                if (requests)
-                {
-                    if (job.Operation != null && !job.Operation.isDone) pending = true;
-                }
-                else if (!job.Parsed)
+                if (job.Operation != null && !job.Operation.isDone)
                 {
                     pending = true;
+                    break;
                 }
-
-                if (pending) break;
             }
 
             if (!pending) yield break;
+            yield return null;
+        }
+    }
+
+    // Unlike the requests, nothing bounds a pool thread, so a worker that died
+    // without setting its flag would hang the scan. Past the deadline the jobs
+    // still waiting count as no link and the scan goes on.
+    //
+    // A worker that finishes late then writes to a job nobody is waiting on any
+    // more. That is safe: the writes are single reference assignments, so the
+    // main thread reads either the old value or the new one, and a late link is
+    // still filtered by TrustedUrl.
+    private static IEnumerator WaitForParses(List<LinkJob> jobs)
+    {
+        float deadline = Time.realtimeSinceStartup + ParseWaitSeconds;
+
+        while (true)
+        {
+            bool pending = false;
+
+            foreach (LinkJob job in jobs)
+            {
+                if (!job.Parsed)
+                {
+                    pending = true;
+                    break;
+                }
+            }
+
+            if (!pending) yield break;
+
+            if (Time.realtimeSinceStartup >= deadline)
+            {
+                foreach (LinkJob job in jobs)
+                {
+                    if (job.Parsed) continue;
+
+                    job.Reason = "its manifest did not finish parsing in time";
+                    job.Parsed = true;
+                }
+
+                yield break;
+            }
+
             yield return null;
         }
     }
