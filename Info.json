@@ -12,5 +12,5 @@
     "Requirements": [ "CommsRadioAPI" ],
     "LoadAfter": [ "Multiplayer" ],
     "MultiplayerCompatibility": "All",
-    "Description": "Exposes a local HTTP API for the GRDN Operations Discord bot. Serves job data, server info, and job completion endpoints. Required by all players in a DVMultiplayer session — the HTTP server runs on the host only, but clients need the mod for radio mode and defect alerts. CommsRadioAPI must be installed by everyone."
+    "Description": "Links Derail Valley to the GRDN Operations Discord bot: train board, jobs, job completion, crew voice and radio. Every player in a multiplayer session needs it; the host runs the bot connection. Requires CommsRadioAPI."
 }

@@ -13,17 +13,13 @@ outside. Put Cloudflare Access in front of the tunnel so only the bot gets
 through. See [cloudflare-access.md](cloudflare-access.md).
 
 When you run `/session start`, the bot posts the session config to
-`https://<host>-connect.<domain>/session-config`. That's the bot URL, two tokens
+`https://<host>-connect.<domain>/session-config`. That's the bot URL, a token
 minted for this session, and the crew voice channels.
 
 The host token stays on the host and is the only credential in play. Clients are
 given no token and no bot URL: when a client needs the bot, it asks the host over
 the multiplayer packet channel and the host makes the call. The host only accepts
 a short list of routes for that, in `BotCall.cs`.
-
-The bot also sends a weaker `clientSecret`. Nothing receives it: the mod
-discards it on arrival, and no client is handed it by any path. It is left over
-from the model where clients called the bot themselves.
 
 ## Clients
 
