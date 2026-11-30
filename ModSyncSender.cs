@@ -58,7 +58,12 @@ public class ModSyncSender : MonoBehaviour
             }
             if (_mgrType == null) return; // DVMP not loaded / not found
 
-            _instanceProp = _mgrType.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static);
+            // Instance is declared on DV.Utils.SingletonBehaviour<T>, not on
+            // ModCompatibilityManager. GetProperty does not return a base type's
+            // static members without FlattenHierarchy, so without it this is null
+            // and every mod falls back to required.
+            _instanceProp = _mgrType.GetProperty("Instance",
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy);
             _tryGetCompat = _mgrType.GetMethod("TryGetCompatibility",
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         }
@@ -76,14 +81,32 @@ public class ModSyncSender : MonoBehaviour
         try
         {
             Resolve();
-            if (_mgrType == null || _instanceProp == null || _tryGetCompat == null) return "required";
+            if (_mgrType == null)
+            {
+                WarnClassifierUnavailable("the ModCompatibilityManager type was not found");
+                return "required";
+            }
+            if (_instanceProp == null)
+            {
+                WarnClassifierUnavailable("its Instance property was not found");
+                return "required";
+            }
+            if (_tryGetCompat == null)
+            {
+                WarnClassifierUnavailable("its TryGetCompatibility method was not found");
+                return "required";
+            }
 
             object mgr = _instanceProp.GetValue(null);
-            if (mgr == null) return "required";
+            if (mgr == null)
+            {
+                WarnClassifierUnavailable("ModCompatibilityManager.Instance is null");
+                return "required";
+            }
 
             object[] args = { modId, null };
             bool ok = (bool)_tryGetCompat.Invoke(mgr, args);
-            if (!ok || args[1] == null) return "required";
+            if (!ok || args[1] == null) return "required"; // unknown mod, not a failure
 
             switch (args[1].ToString())
             {
@@ -93,10 +116,29 @@ public class ModSyncSender : MonoBehaviour
                 default:             return "required"; // All / Undefined / anything new
             }
         }
-        catch
+        catch (Exception e)
         {
+            // Invoke wraps whatever the target threw in a
+            // TargetInvocationException, whose own message names nothing.
+            WarnClassifierUnavailable("it threw: " + (e.InnerException ?? e).Message);
             return "required";
         }
+    }
+
+    // Cleared at the start of every scan, so an unavailable classifier is
+    // reported once per scan rather than once per mod.
+    private static bool _loggedClassifierFailure;
+
+    // An all-required scan looks like a success from Discord, so the reason has
+    // to reach the host log.
+    private static void WarnClassifierUnavailable(string step)
+    {
+        if (_loggedClassifierFailure) return;
+        _loggedClassifierFailure = true;
+
+        Main.ModEntry.Logger.Warning(
+            $"[ModSync] Cannot classify mods ({step}). Every mod is being reported "
+            + "as required, so the preset will have no host or optional section.");
     }
 
     // ── Trigger (from the UMM settings button) ──────────────────────────────────
@@ -146,6 +188,8 @@ public class ModSyncSender : MonoBehaviour
     // ── Build { "mods": [ { id, name, version, url, category }, ... ] } ──────────
     private static string BuildScanJson(out int count)
     {
+        _loggedClassifierFailure = false;
+
         // Classify first, emit second, because a mod's category can still change
         // once every other mod's requirements are known.
         var included = new List<UnityModManager.ModEntry>();
