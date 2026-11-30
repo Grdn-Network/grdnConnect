@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using DV.InventorySystem;
 using DV.Logic.Job;
@@ -46,7 +46,7 @@ public static class JobCompletionHelper
 				}
 
 				// Relaxed completion: re-attempt after moving cars to destination tracks.
-				// Off by default — opt-in via UMM settings.
+				// On by default, switched off in the UMM settings.
 				if (Main.Settings.RelaxedJobCompletion)
 				{
 					Main.LogVerbose($"[GRDNConnect] Relaxed mode: attempting force-complete for {jobId}");
