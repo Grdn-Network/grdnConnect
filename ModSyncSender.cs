@@ -22,6 +22,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
+using System.Threading;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -308,19 +309,31 @@ public class ModSyncSender : MonoBehaviour
                 + string.Join(", ", promoted.ToArray()));
     }
 
-    private class LinkResult
+    // One mod's link lookup. Fields are written by the pool thread and read by
+    // the coroutine, so Parsed is volatile and is always written last.
+    private class LinkJob
     {
-        public string Url;
-        public string Reason = "no release matched";
+        public string Id;
+        public string Version;
+        public string HomePage;
+
+        public UnityWebRequest Request;
+        public UnityWebRequestAsyncOperation Operation;
+
+        public byte[] Body;
+        public string Download;
+        public string Reason = "it has no https Repository and no usable HomePage";
+        public volatile bool Parsed;
     }
 
-    // A mod's own HomePage is used when it points somewhere trusted. Otherwise its
-    // UMM Repository manifest is fetched, and the release whose id and version both
-    // match the installed mod supplies the link.
+    // A mod's manifest is preferred over its HomePage, because the manifest names
+    // the zip for the exact installed version while a project page does not pin a
+    // version at all. The preset is matched on version, so a page link can send a
+    // player to the wrong build. HomePage is the fallback, then no link.
     //
-    // The manifest may be hosted anywhere, so nothing in it is trusted except a
-    // DownloadUrl that still passes TrustedUrl. A manifest that is slow, missing or
-    // unreadable leaves that mod without a link and nothing else.
+    // A manifest may be hosted anywhere, so nothing in it is trusted except a
+    // DownloadUrl that still passes TrustedUrl. A manifest that is slow, missing,
+    // oversized or unreadable costs that mod its manifest link and nothing else.
     //
     // The host fetches these, never the bot, so the bot follows no URL a host
     // supplied.
@@ -328,63 +341,142 @@ public class ModSyncSender : MonoBehaviour
         List<UnityModManager.ModEntry> included,
         Dictionary<string, string> links)
     {
+        var jobs = new List<LinkJob>(included.Count);
+
+        // Every request is started before any of them is waited on, so the fetches
+        // overlap instead of running end to end.
         foreach (var entry in included)
         {
-            string id   = entry.Info.Id;
-            string home = TrustedUrl(entry.Info.HomePage);
-
-            if (!string.IsNullOrEmpty(home))
+            var job = new LinkJob
             {
-                links[id] = home;
-                continue;
-            }
+                Id       = entry.Info.Id,
+                Version  = entry.Info.Version ?? "",
+                HomePage = entry.Info.HomePage,
+            };
+            jobs.Add(job);
 
             string manifest = entry.Info.Repository;
             if (string.IsNullOrEmpty(manifest)
                 || !manifest.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            job.Request         = UnityWebRequest.Get(manifest);
+            job.Request.timeout = RequestTimeoutSeconds;
+            job.Operation       = job.Request.SendWebRequest();
+        }
+
+        yield return WaitFor(jobs, true);
+
+        // The body is copied here because UnityWebRequest may only be touched on
+        // the main thread. Decoding and parsing it happen on a pool thread.
+        bool anyQueued = false;
+        foreach (LinkJob job in jobs)
+        {
+            if (job.Request == null)
             {
-                links[id] = "";
-                LogNoLink(id, "it has no usable HomePage and no https Repository");
+                job.Parsed = true;
                 continue;
             }
 
-            var found = new LinkResult();
-            yield return FetchManifestLink(manifest, id, entry.Info.Version ?? "", found);
+            if (job.Request.error != null)
+            {
+                job.Reason = "its manifest could not be read: " + job.Request.error;
+                job.Parsed = true;
+                continue;
+            }
 
-            links[id] = found.Url ?? "";
-            if (string.IsNullOrEmpty(links[id])) LogNoLink(id, found.Reason);
+            byte[] body = job.Request.downloadHandler.data;
+
+            if (body == null || body.Length == 0)
+            {
+                job.Reason = "its manifest was empty";
+                job.Parsed = true;
+                continue;
+            }
+
+            if (body.Length > MaxManifestBytes)
+            {
+                job.Reason = "its manifest is larger than "
+                    + (MaxManifestBytes / 1024) + " KB";
+                job.Parsed = true;
+                continue;
+            }
+
+            job.Body  = body;
+            anyQueued = true;
+            ThreadPool.QueueUserWorkItem(ParseManifest, job);
+        }
+
+        if (anyQueued) yield return WaitFor(jobs, false);
+
+        foreach (LinkJob job in jobs)
+        {
+            if (job.Request != null)
+            {
+                job.Request.Dispose();
+                job.Request = null;
+            }
+
+            string link = "";
+
+            if (!string.IsNullOrEmpty(job.Download))
+            {
+                link = TrustedUrl(job.Download);
+                if (string.IsNullOrEmpty(link))
+                    job.Reason = "its download link is not on github or nexus";
+            }
+
+            if (string.IsNullOrEmpty(link)) link = TrustedUrl(job.HomePage);
+
+            links[job.Id] = link;
+            if (string.IsNullOrEmpty(link)) LogNoLink(job.Id, job.Reason);
         }
     }
 
-    private IEnumerator FetchManifestLink(
-        string manifestUrl, string modId, string version, LinkResult result)
+    // Waits for every request to finish, or for every parse to finish. One frame
+    // per poll either way, which is why the fetches are started together.
+    private static IEnumerator WaitFor(List<LinkJob> jobs, bool requests)
     {
-        using (var req = UnityWebRequest.Get(manifestUrl))
+        while (true)
         {
-            req.timeout = RequestTimeoutSeconds;
-            yield return req.SendWebRequest();
+            bool pending = false;
 
-            if (req.error != null)
+            foreach (LinkJob job in jobs)
             {
-                result.Reason = "its manifest could not be read: " + req.error;
-                yield break;
+                if (requests)
+                {
+                    if (job.Operation != null && !job.Operation.isDone) pending = true;
+                }
+                else if (!job.Parsed)
+                {
+                    pending = true;
+                }
+
+                if (pending) break;
             }
 
-            byte[] body = req.downloadHandler.data;
-            if (body != null && body.Length > MaxManifestBytes)
-            {
-                result.Reason = "its manifest is larger than "
-                    + (MaxManifestBytes / 1024) + " KB";
-                yield break;
-            }
+            if (!pending) yield break;
+            yield return null;
+        }
+    }
 
-            List<Dictionary<string, string>> releases =
-                ReadReleases(req.downloadHandler.text);
+    // Runs on a pool thread. Touches no Unity API and no logger: it reads the byte
+    // array it was handed and writes back plain fields. Parsed is set last and in a
+    // finally, so the coroutine is never left waiting on a thrown parse.
+    private static void ParseManifest(object state)
+    {
+        var job = (LinkJob)state;
 
+        try
+        {
+            string text = Encoding.UTF8.GetString(job.Body);
+            job.Body = null;
+
+            List<Dictionary<string, string>> releases = ReadReleases(text);
             if (releases.Count == 0)
             {
-                result.Reason = "its manifest lists no releases";
-                yield break;
+                job.Reason = "its manifest lists no releases";
+                return;
             }
 
             foreach (Dictionary<string, string> rel in releases)
@@ -394,23 +486,22 @@ public class ModSyncSender : MonoBehaviour
                 rel.TryGetValue("Version", out relVersion);
                 rel.TryGetValue("DownloadUrl", out download);
 
-                if (!string.Equals(relId, modId, StringComparison.Ordinal)) continue;
-                if (!string.Equals(relVersion, version, StringComparison.Ordinal)) continue;
+                if (!string.Equals(relId, job.Id, StringComparison.Ordinal)) continue;
+                if (!string.Equals(relVersion, job.Version, StringComparison.Ordinal)) continue;
 
-                // A different version's link would mislead, since the preset is
-                // matched on version.
-                string trusted = TrustedUrl(download);
-                if (string.IsNullOrEmpty(trusted))
-                {
-                    result.Reason = "its download link is not on github or nexus";
-                    yield break;
-                }
-
-                result.Url = trusted;
-                yield break;
+                job.Download = download;
+                return;
             }
 
-            result.Reason = "its manifest lists no release for version " + version;
+            job.Reason = "its manifest lists no release for version " + job.Version;
+        }
+        catch (Exception e)
+        {
+            job.Reason = "its manifest could not be read: " + e.Message;
+        }
+        finally
+        {
+            job.Parsed = true;
         }
     }
 
