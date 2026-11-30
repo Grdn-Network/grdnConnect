@@ -35,6 +35,10 @@ public class ModSyncSender : MonoBehaviour
     // and then stalls would leave this coroutine running for the session.
     private const int RequestTimeoutSeconds = 15;
 
+    // ReadReleases runs on the main thread, so a large body would cost a frame.
+    // Real manifests are about 1 KB.
+    private const int MaxManifestBytes = 64 * 1024;
+
     private void Awake() => Instance = this;
 
     // ── Reflection cache for Multiplayer.API.ModCompatibilityManager ────────────
@@ -363,6 +367,14 @@ public class ModSyncSender : MonoBehaviour
             if (req.error != null)
             {
                 result.Reason = "its manifest could not be read: " + req.error;
+                yield break;
+            }
+
+            byte[] body = req.downloadHandler.data;
+            if (body != null && body.Length > MaxManifestBytes)
+            {
+                result.Reason = "its manifest is larger than "
+                    + (MaxManifestBytes / 1024) + " KB";
                 yield break;
             }
 
