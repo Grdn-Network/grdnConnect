@@ -55,7 +55,8 @@ Nothing, if you're on the GRDN bot. Install the mod and the bot fills in the
 rest at `/session start`.
 
 If you run your own bot, put its URL and secret in `connect.cfg` next to the
-mod. Radio channels go there too. Everything else stays in the UMM settings
+mod. The URL has to be https, or a loopback address for a bot on the same PC;
+anything else is ignored. Radio channels go there too. Everything else stays in the UMM settings
 screen, because those apply straight away and you change them mid-session.
 
 Run `connect.reload` in the in-game console after editing `connect.cfg`.
