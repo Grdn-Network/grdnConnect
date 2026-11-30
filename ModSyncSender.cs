@@ -20,7 +20,9 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
+using System.Threading;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -33,6 +35,14 @@ public class ModSyncSender : MonoBehaviour
     // UnityWebRequest waits indefinitely by default, so a connection that opens
     // and then stalls would leave this coroutine running for the session.
     private const int RequestTimeoutSeconds = 15;
+
+    // ReadReleases runs on the main thread, so a large body would cost a frame.
+    // Real manifests are about 1 KB.
+    private const int MaxManifestBytes = 64 * 1024;
+
+    // How long the scan waits for the pool threads. A real parse is a fraction of
+    // a millisecond, so this only ever fires if a worker died.
+    private const float ParseWaitSeconds = 5f;
 
     private void Awake() => Instance = this;
 
@@ -162,7 +172,17 @@ public class ModSyncSender : MonoBehaviour
     {
         string secret = GRDNConnectBehaviour.ActiveBotSecret ?? "";
         string url    = botUrl + "/mod-sync";
-        string json   = BuildScanJson(out int count);
+
+        var included = new List<UnityModManager.ModEntry>();
+        var category = new Dictionary<string, string>();
+        ClassifyMods(included, category);
+
+        // Links are resolved before the body is built, because a mod whose
+        // HomePage gives nothing usable needs its manifest fetched first.
+        var links = new Dictionary<string, string>();
+        yield return ResolveLinks(included, links);
+
+        string json = BuildScanJson(included, category, links, out int count);
 
         Main.ModEntry.Logger.Log($"[ModSync] Sending scan of {count} mod(s) to {url}");
         byte[] raw = Encoding.UTF8.GetBytes(json);
@@ -185,15 +205,15 @@ public class ModSyncSender : MonoBehaviour
         }
     }
 
-    // ── Build { "mods": [ { id, name, version, url, category }, ... ] } ──────────
-    private static string BuildScanJson(out int count)
+    // ── Classify every enabled mod ──────────────────────────────────
+    // Classification runs over the whole scan before anything is emitted, because
+    // a mod's category can still change once every other mod's requirements are
+    // known.
+    private static void ClassifyMods(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> category)
     {
         _loggedClassifierFailure = false;
-
-        // Classify first, emit second, because a mod's category can still change
-        // once every other mod's requirements are known.
-        var included = new List<UnityModManager.ModEntry>();
-        var category = new Dictionary<string, string>();
 
         foreach (var entry in UnityModManager.modEntries)
         {
@@ -210,6 +230,15 @@ public class ModSyncSender : MonoBehaviour
         }
 
         PromoteRequirements(included, category);
+    }
+
+    // ── Build { "mods": [ { id, name, version, url, category }, ... ] } ──────────
+    private static string BuildScanJson(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> category,
+        Dictionary<string, string> links,
+        out int count)
+    {
 
         count = 0;
         var sb = new StringBuilder();
@@ -221,7 +250,7 @@ public class ModSyncSender : MonoBehaviour
             string id      = entry.Info.Id;
             string name    = string.IsNullOrEmpty(entry.Info.DisplayName) ? id : entry.Info.DisplayName;
             string version = entry.Info.Version ?? "";
-            string url     = TrustedUrl(entry.Info.HomePage);
+            string url     = links.TryGetValue(id, out string link) ? link : "";
 
             if (!first) sb.Append(",");
             first = false;
@@ -282,6 +311,382 @@ public class ModSyncSender : MonoBehaviour
             Main.ModEntry.Logger.Log(
                 "[ModSync] Promoted to required as a dependency: "
                 + string.Join(", ", promoted.ToArray()));
+    }
+
+    // One mod's link lookup. Fields are written by the pool thread and read by
+    // the coroutine, so Parsed is volatile and is always written last.
+    private class LinkJob
+    {
+        public string Id;
+        public string Version;
+        public string HomePage;
+
+        public UnityWebRequest Request;
+        public UnityWebRequestAsyncOperation Operation;
+
+        public byte[] Body;
+        public string Download;
+        public string Reason = "it has no https Repository and no usable HomePage";
+        public volatile bool Parsed;
+    }
+
+    // A mod's manifest is preferred over its HomePage, because the manifest names
+    // the zip for the exact installed version while a project page does not pin a
+    // version at all. The preset is matched on version, so a page link can send a
+    // player to the wrong build. HomePage is the fallback, then no link.
+    //
+    // A manifest may be hosted anywhere, so nothing in it is trusted except a
+    // DownloadUrl that still passes TrustedUrl. A manifest that is slow, missing,
+    // oversized or unreadable costs that mod its manifest link and nothing else.
+    //
+    // The host fetches these, never the bot, so the bot follows no URL a host
+    // supplied.
+    private IEnumerator ResolveLinks(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> links)
+    {
+        var jobs = new List<LinkJob>(included.Count);
+
+        // Every request is started before any of them is waited on, so the fetches
+        // overlap instead of running end to end.
+        foreach (var entry in included)
+        {
+            var job = new LinkJob
+            {
+                Id       = entry.Info.Id,
+                Version  = entry.Info.Version ?? "",
+                HomePage = entry.Info.HomePage,
+            };
+            jobs.Add(job);
+
+            string manifest = entry.Info.Repository;
+            if (string.IsNullOrEmpty(manifest)
+                || !manifest.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            job.Request         = UnityWebRequest.Get(manifest);
+            job.Request.timeout = RequestTimeoutSeconds;
+            job.Operation       = job.Request.SendWebRequest();
+        }
+
+        yield return WaitForRequests(jobs);
+
+        // The body is copied here because UnityWebRequest may only be touched on
+        // the main thread. Decoding and parsing it happen on a pool thread.
+        bool anyQueued = false;
+        foreach (LinkJob job in jobs)
+        {
+            if (job.Request == null)
+            {
+                job.Parsed = true;
+                continue;
+            }
+
+            if (job.Request.error != null)
+            {
+                job.Reason = "its manifest could not be read: " + job.Request.error;
+                job.Parsed = true;
+                continue;
+            }
+
+            byte[] body = job.Request.downloadHandler.data;
+
+            if (body == null || body.Length == 0)
+            {
+                job.Reason = "its manifest was empty";
+                job.Parsed = true;
+                continue;
+            }
+
+            if (body.Length > MaxManifestBytes)
+            {
+                job.Reason = "its manifest is larger than "
+                    + (MaxManifestBytes / 1024) + " KB";
+                job.Parsed = true;
+                continue;
+            }
+
+            job.Body  = body;
+            anyQueued = true;
+            ThreadPool.QueueUserWorkItem(ParseManifest, job);
+        }
+
+        if (anyQueued) yield return WaitForParses(jobs);
+
+        foreach (LinkJob job in jobs)
+        {
+            if (job.Request != null)
+            {
+                job.Request.Dispose();
+                job.Request = null;
+            }
+
+            string link = "";
+
+            if (!string.IsNullOrEmpty(job.Download))
+            {
+                link = TrustedUrl(job.Download);
+                if (string.IsNullOrEmpty(link))
+                    job.Reason = "its download link is not on github or nexus";
+            }
+
+            if (string.IsNullOrEmpty(link)) link = TrustedUrl(job.HomePage);
+
+            links[job.Id] = link;
+            if (string.IsNullOrEmpty(link)) LogNoLink(job.Id, job.Reason);
+        }
+    }
+
+    // One frame per poll, which is why the requests are started together rather
+    // than awaited one at a time. Each request carries its own timeout, so this
+    // loop needs no deadline of its own.
+    private static IEnumerator WaitForRequests(List<LinkJob> jobs)
+    {
+        while (true)
+        {
+            bool pending = false;
+
+            foreach (LinkJob job in jobs)
+            {
+                if (job.Operation != null && !job.Operation.isDone)
+                {
+                    pending = true;
+                    break;
+                }
+            }
+
+            if (!pending) yield break;
+            yield return null;
+        }
+    }
+
+    // Unlike the requests, nothing bounds a pool thread, so a worker that died
+    // without setting its flag would hang the scan. Past the deadline the jobs
+    // still waiting count as no link and the scan goes on.
+    //
+    // A worker that finishes late then writes to a job nobody is waiting on any
+    // more. That is safe: the writes are single reference assignments, so the
+    // main thread reads either the old value or the new one, and a late link is
+    // still filtered by TrustedUrl.
+    private static IEnumerator WaitForParses(List<LinkJob> jobs)
+    {
+        float deadline = Time.realtimeSinceStartup + ParseWaitSeconds;
+
+        while (true)
+        {
+            bool pending = false;
+
+            foreach (LinkJob job in jobs)
+            {
+                if (!job.Parsed)
+                {
+                    pending = true;
+                    break;
+                }
+            }
+
+            if (!pending) yield break;
+
+            if (Time.realtimeSinceStartup >= deadline)
+            {
+                foreach (LinkJob job in jobs)
+                {
+                    if (job.Parsed) continue;
+
+                    job.Reason = "its manifest did not finish parsing in time";
+                    job.Parsed = true;
+                }
+
+                yield break;
+            }
+
+            yield return null;
+        }
+    }
+
+    // Runs on a pool thread. Touches no Unity API and no logger: it reads the byte
+    // array it was handed and writes back plain fields. Parsed is set last and in a
+    // finally, so the coroutine is never left waiting on a thrown parse.
+    private static void ParseManifest(object state)
+    {
+        var job = (LinkJob)state;
+
+        try
+        {
+            string text = Encoding.UTF8.GetString(job.Body);
+            job.Body = null;
+
+            List<Dictionary<string, string>> releases = ReadReleases(text);
+            if (releases.Count == 0)
+            {
+                job.Reason = "its manifest lists no releases";
+                return;
+            }
+
+            foreach (Dictionary<string, string> rel in releases)
+            {
+                string relId, relVersion, download;
+                rel.TryGetValue("Id", out relId);
+                rel.TryGetValue("Version", out relVersion);
+                rel.TryGetValue("DownloadUrl", out download);
+
+                if (!string.Equals(relId, job.Id, StringComparison.Ordinal)) continue;
+                if (!string.Equals(relVersion, job.Version, StringComparison.Ordinal)) continue;
+
+                job.Download = download;
+                return;
+            }
+
+            job.Reason = "its manifest lists no release for version " + job.Version;
+        }
+        catch (Exception e)
+        {
+            job.Reason = "its manifest could not be read: " + e.Message;
+        }
+        finally
+        {
+            job.Parsed = true;
+        }
+    }
+
+    private static void LogNoLink(string modId, string reason)
+    {
+        Main.ModEntry.Logger.Log($"[ModSync] No link for {modId}: {reason}.");
+    }
+
+    // Reader for the one manifest shape UMM repositories use:
+    //   { "Releases": [ { "Id": .., "Version": .., "DownloadUrl": .. }, ... ] }
+    //
+    // UnityEngine.JsonUtility is forwarded from a Unity module this project does
+    // not reference, so the fields are read here instead. Deliberately not a
+    // general JSON parser: it returns the string fields of each object in the
+    // Releases array and is used for nothing else.
+    //
+    // Strings are read with escapes honoured, so a brace or a bracket inside a
+    // value cannot end an object early, and a non-string value is skipped rather
+    // than mistaken for the next key.
+    private static List<Dictionary<string, string>> ReadReleases(string text)
+    {
+        var releases = new List<Dictionary<string, string>>();
+        if (string.IsNullOrEmpty(text)) return releases;
+
+        int i = text.IndexOf("\"Releases\"", StringComparison.Ordinal);
+        if (i < 0) return releases;
+
+        i = text.IndexOf('[', i);
+        if (i < 0) return releases;
+
+        Dictionary<string, string> current = null;
+        string pendingKey = null;
+        int depth = 0;
+
+        for (i++; i < text.Length; i++)
+        {
+            char c = text[i];
+
+            if (c == '\"')
+            {
+                bool isValue = PrecededByColon(text, i);
+                string s = ReadJsonString(text, ref i);
+
+                if (depth != 1) continue;
+
+                if (isValue)
+                {
+                    if (current != null && pendingKey != null) current[pendingKey] = s;
+                    pendingKey = null;
+                }
+                else
+                {
+                    pendingKey = s;
+                }
+                continue;
+            }
+
+            if (c == '{')
+            {
+                depth++;
+                if (depth == 1)
+                {
+                    current = new Dictionary<string, string>();
+                    pendingKey = null;
+                }
+                continue;
+            }
+
+            if (c == '}')
+            {
+                depth--;
+                if (depth == 0 && current != null)
+                {
+                    releases.Add(current);
+                    current = null;
+                }
+                continue;
+            }
+
+            if (c == ']' && depth == 0) break;
+        }
+
+        return releases;
+    }
+
+    // True when the nearest non-space character before this quote is a colon, so
+    // the string about to be read is a value rather than a key.
+    private static bool PrecededByColon(string text, int quote)
+    {
+        for (int j = quote - 1; j >= 0; j--)
+        {
+            char c = text[j];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            return c == ':';
+        }
+        return false;
+    }
+
+    // Reads a JSON string that starts at the opening quote and leaves the index on
+    // the closing quote.
+    private static string ReadJsonString(string text, ref int i)
+    {
+        var sb = new StringBuilder();
+
+        for (i++; i < text.Length; i++)
+        {
+            char c = text[i];
+
+            if (c == '\\')
+            {
+                i++;
+                if (i >= text.Length) break;
+
+                char e = text[i];
+                switch (e)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': sb.Append('\r'); break;
+                    case 't': sb.Append('\t'); break;
+                    case 'b': sb.Append('\b'); break;
+                    case 'f': sb.Append('\f'); break;
+                    case 'u':
+                        int code;
+                        if (i + 4 < text.Length
+                            && int.TryParse(text.Substring(i + 1, 4), NumberStyles.HexNumber,
+                                            CultureInfo.InvariantCulture, out code))
+                        {
+                            sb.Append((char)code);
+                            i += 4;
+                        }
+                        break;
+                    default: sb.Append(e); break; // covers escaped quote, slash, backslash
+                }
+                continue;
+            }
+
+            if (c == '\"') return sb.ToString();
+            sb.Append(c);
+        }
+
+        return sb.ToString();
     }
 
     // Only pass through github / nexus homepages; the bot keeps its curated link
