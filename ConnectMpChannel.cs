@@ -15,11 +15,8 @@ internal static class ConnectMpChannel
 	// never change an existing class's fields, add a new class instead.
 	internal const byte ProtocolVersion = 3;
 
-	/// <summary>
-	/// How long a client waits for the host to come back with a bot result. The
-	/// host's own HTTP call to the bot is the slow part; this only has to be longer
-	/// than that plus a round trip.
-	/// </summary>
+	/// <summary>How long a client waits for a relayed bot result. The host's own
+	/// call to the bot is the slow part.</summary>
 	private const float RelayTimeoutSec = 8f;
 
 	/// <summary>True once event subscriptions are in place.</summary>
@@ -27,9 +24,7 @@ internal static class ConnectMpChannel
 
 	/// <summary>
 	/// Client side: the host refused this client on protocol version. Terminal,
-	/// because
-	/// retrying cannot change either build, so the retry loop stops instead of
-	/// asking 40 times. The log line says what to do about it.
+	/// because neither build changes mid-session, so the retry loop stops.
 	/// </summary>
 	internal static bool ProtocolMismatch { get; private set; }
 
@@ -44,14 +39,12 @@ internal static class ConnectMpChannel
 	internal static void NoteClientRunning(bool running) => _clientRunning = running;
 
 	// True on the host and in singleplayer, false on a pure client. A host runs a
-	// client of its own, so the server flag decides. Every HTTP request and every
-	// stats poll asks, so this stays two field reads.
+	// client of its own, so the server flag decides.
 	internal static bool IsHostOrSingleplayer() => _serverRunning || !_clientRunning;
 
 	/// <summary>
-	/// Clear per-connection client state. A refusal or a "session open" answer is
-	/// only true of the host that sent it, so both are dropped when the client
-	/// session changes.
+	/// A refusal or a "session open" answer is only true of the host that sent it,
+	/// so both are dropped when the client session changes.
 	/// </summary>
 	internal static void ResetClientState()
 	{
@@ -65,9 +58,8 @@ internal static class ConnectMpChannel
 	}
 
 	/// <summary>
-	/// Client side: bot calls this client has asked the host to make, by request id,
-	/// waiting for a reply. Entries are removed by the waiting coroutine, so a reply
-	/// that arrives after the timeout finds nothing and is dropped.
+	/// Bot calls this client asked the host to make, by request id. The waiting
+	/// coroutine removes its entry, so a reply after the timeout finds nothing.
 	/// </summary>
 #if DVMP_API
 	private static readonly System.Collections.Generic.Dictionary<byte, BotCallResult> _pendingRelays =
@@ -76,10 +68,7 @@ internal static class ConnectMpChannel
 	private static byte _nextRelayId;
 #endif
 
-	/// <summary>
-	/// Client side: ask the host to make a bot call and wait for the answer. Yields
-	/// until the host replies or the wait runs out.
-	/// </summary>
+	/// <summary>Client side: ask the host to make a bot call and wait.</summary>
 	internal static System.Collections.IEnumerator RelayPost(
 		string route, string bodyJson, BotCallResult result)
 	{
@@ -116,10 +105,8 @@ internal static class ConnectMpChannel
 #endif
 	}
 
-	/// <summary>
-	/// Host side: send a relayed bot result back to the client that asked. Takes the
-	/// player as object so GRDNConnectBehaviour never names an MPAPI type.
-	/// </summary>
+	/// <summary>Host side: send a relayed result back. The player is passed as
+	/// object so GRDNConnectBehaviour never names an MPAPI type.</summary>
 	internal static void SendRelayResult(
 		object player, byte requestId, bool ok, string responseJson, string error)
 	{
@@ -148,9 +135,8 @@ internal static class ConnectMpChannel
 
 #if DVMP_API
 	/// <summary>
-	/// Last config broadcast to clients, so an unchanged re-push is skipped.
-	/// Cleared when the server stops, because a fresh session must broadcast even
-	/// if its config happens to be identical.
+	/// Last config broadcast, so an unchanged re-push is skipped. Cleared when the
+	/// server stops, because a fresh session must broadcast even if nothing changed.
 	/// </summary>
 	private static string _lastBroadcast;
 
@@ -158,12 +144,10 @@ internal static class ConnectMpChannel
 #endif
 
 	/// <summary>
-	/// Arm the transport. Safe to call repeatedly (mod load AND world load):
-	/// assemblies load lazily in .NET, so at mod load time dv-mp may not have
-	/// touched its own API yet and MultiplayerAPI.dll can be absent from the
-	/// AppDomain even though the mod is installed. This forces it in from the
-	/// Multiplayer mod's own folder. Does nothing when DVMP is not installed,
-	/// and never throws outward.
+	/// Arm the transport. Safe to call repeatedly, and meant to be: assemblies load
+	/// lazily, so at mod load time MultiplayerAPI.dll can be absent from the
+	/// AppDomain even though dv-mp is installed, and this forces it in from the
+	/// Multiplayer mod's folder. Does nothing without dv-mp, and never throws out.
 	/// </summary>
 	internal static void TryInit()
 	{
@@ -209,10 +193,7 @@ internal static class ConnectMpChannel
 #endif
 	}
 
-	/// <summary>
-	/// Client side: ask the host for the session config. No-op in singleplayer, when
-	/// DVMP is absent, or when no client session is live.
-	/// </summary>
+	/// <summary>Client side: ask the host for the session config.</summary>
 	internal static void RequestSessionConfig()
 	{
 #if DVMP_API
@@ -230,19 +211,16 @@ internal static class ConnectMpChannel
 	}
 
 	/// <summary>
-	/// Host side: the bot just pushed new session config, so push it straight out to
-	/// every connected client that asked for it. Without this, a client who joined
-	/// before /session start would sit with no secret until they reconnected.
-	/// No-op in singleplayer or when not hosting.
+	/// Host side: push new config straight out to every client that asked.
+	/// Without this, a client who joined before /session start would hold no
+	/// secret until they reconnected.
 	/// </summary>
 	internal static void BroadcastSessionConfig(bool sessionActive, string channelsJson)
 	{
 #if DVMP_API
 		if (!TransportArmed) return;
 
-		// Guard against a re-push of config that has not changed, so clients are not
-		// sent a packet that would tell them nothing new. The bot also filters on its
-		// side; this covers any caller that does not.
+		// The bot filters its own re-pushes; this covers any caller that does not.
 		string stamp = $"{sessionActive}\n{channelsJson}";
 		if (stamp == _lastBroadcast) return;
 		_lastBroadcast = stamp;
@@ -306,10 +284,8 @@ internal static class ConnectMpTransport
 			string clientVersion = string.IsNullOrEmpty(packet.ModVersion)
 				? "unknown" : packet.ModVersion;
 
-			// Protocol gate. dv-mp's own login check compares mod Ids but not
-			// versions, so a client on a different build gets this far looking
-			// healthy. Refuse here instead of handing over config that does not
-			// match the shape they can read.
+			// dv-mp's own login check compares mod Ids but not versions, so a client on a
+			// different build gets this far looking healthy.
 			if (packet.Protocol != ConnectMpChannel.ProtocolVersion)
 			{
 				_connectClients.Remove(sender);
@@ -327,10 +303,8 @@ internal static class ConnectMpTransport
 
 			if (!_connectClients.Contains(sender)) _connectClients.Add(sender);
 
-			// Serve whatever the host currently holds. Before /session start there is
-			// no session, so SessionActive is false and the client keeps asking on a
-			// slow retry. The bot's /session start also triggers a broadcast, so the
-			// client gets it either way.
+			// Before /session start there is no session, so SessionActive is false and the
+			// client keeps asking on a slow retry.
 			var (active, channelsJson) = GRDNConnectBehaviour.GetSessionConfigForClients();
 			SendConfigTo(sender, active, channelsJson);
 
@@ -345,9 +319,8 @@ internal static class ConnectMpTransport
 				(active ? "(session open)." : "(no session started yet)."));
 		});
 
-		// A client asking the host to spend its token on a bot call. The route
-		// allowlist is the whole protection here, so it is checked before anything
-		// else happens and a refusal is logged with the player who asked.
+		// The route allowlist is the whole protection here, so it is checked before
+		// anything else happens.
 		server.RegisterPacket<ConnectBotRequestV3Packet>((packet, sender) =>
 		{
 			if (packet.Protocol != ConnectMpChannel.ProtocolVersion)
@@ -485,9 +458,8 @@ internal static class ConnectMpTransport
 }
 
 /// <summary>
-/// Client to server: "this client runs GRDNConnect, send me config." Carries both
-/// versions so the host can refuse an incompatible protocol and name the build in
-/// its log. Auto-serialized.
+/// Client to server: "send me config." Carries both versions so the host can
+/// refuse an incompatible protocol and name the build. Auto-serialized.
 /// </summary>
 public class ConnectConfigRequestV3Packet : MPAPI.Interfaces.Packets.IPacket
 {
@@ -506,23 +478,17 @@ public class ConnectConfigV3Packet : MPAPI.Interfaces.Packets.IPacket
 	public byte   Protocol   { get; set; }
 	public string ModVersion { get; set; }
 
-	/// <summary>
-	/// True once the host holds bot config, meaning an ops session is open. False
-	/// tells the client to keep asking.
-	/// </summary>
+	/// <summary>True once the host holds bot config. False tells the client to
+	/// keep asking.</summary>
 	public bool SessionActive { get; set; }
 
-	/// <summary>
-	/// The channels array from the bot's /session-config, relayed verbatim so clients
-	/// need no bot access of their own. Parsed by RadioIntegration.ParseChannels.
-	/// </summary>
+	/// <summary>The bot's channels array, relayed verbatim so clients need no bot
+	/// access. Parsed by RadioIntegration.ParseChannels.</summary>
 	public string ChannelsJson { get; set; }
 }
 
-/// <summary>
-/// Client to server: "make this bot call for me." The host checks the route against
-/// its own allowlist before spending its token on it. Auto-serialized.
-/// </summary>
+/// <summary>Client to server: "make this bot call for me." The host checks the
+/// route against its own allowlist first. Auto-serialized.</summary>
 public class ConnectBotRequestV3Packet : MPAPI.Interfaces.Packets.IPacket
 {
 	public byte   Protocol  { get; set; }

@@ -1,23 +1,15 @@
 ﻿// PerfMeter.cs
-// The lag meter for GRDNConnect, ported from DLE/Data/PerfMeter.cs so both mods
-// report the same shape of numbers and can be read side by side.
+// The lag meter, ported from DLE so both mods report the same shape of numbers.
 //
-// Three things get measured:
-//   1. Frame time, sampled allocation-free from GRDNConnectBehaviour.Update, as
-//      p50/p95/max plus a hitch count. This is the whole game's frame, not just
-//      the mod's, so it is the baseline everything else is judged against.
-//   2. GC collections and heap size, snapshotted once per second over a rolling
-//      3 minute window. Managed allocation is what turns a cheap timer into a
-//      stutter, so it is tracked separately from raw frame time.
-//   3. Main-thread HTTP handler time per route, for the listener on port 7230.
-//      HandleRequest runs inline in Update, so every millisecond it spends is
-//      a millisecond the frame paid for.
+// Frame time is sampled allocation-free from Update as p50, p95, max and a
+// hitch count: the whole game's frame, which is the baseline for everything
+// else. GC count and heap are snapshotted once a second over three minutes,
+// because managed allocation is what turns a cheap timer into a stutter. HTTP
+// handler time is per route, and the handler runs inline in Update, so every
+// millisecond it spends is one the frame paid for.
 //
-// Read it with `connect.lag` in the in-game console, or `connect.lag watch` for
-// a line every 10 seconds that can be correlated with what is happening around
-// you. A real Unity profiler needs a development build of the game; this is the
-// practical in-mod equivalent.
-//
+// Read it with `connect.lag`, or `connect.lag watch` for a line every ten
+// seconds. A real Unity profiler needs a development build of the game.
 // Cost discipline: fixed-size rings, no per-frame allocation, no LINQ in the
 // sampling path. The only allocation is in the report, which is on demand.
 

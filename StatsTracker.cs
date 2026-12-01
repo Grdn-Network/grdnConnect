@@ -135,7 +135,6 @@ public class StatsTracker : MonoBehaviour
 
     // ── Utility ───────────────────────────────────────────────────────────
 
-
     private static string Esc(string s) =>
         s?.Replace("\\", "\\\\").Replace("\"", "\\\"") ?? "";
 }

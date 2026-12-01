@@ -1,37 +1,11 @@
 // GRDNCrewMode.cs
-// GRDN Crew radio mode: aim the comms radio at a loco and press ASSIGN.
-// Works exactly like the switch changer: point at the loco from outside and click.
-// Only recognises locos (IsLoco == true): tenders and cargo cars are ignored.
+// GRDN Crew radio mode: aim the comms radio at a loco and press ASSIGN to
+// register to it. Only locos are recognised, so tenders and cargo cars are
+// ignored.
 //
-// HOW IT WORKS
-// ─────────────
-// Point the comms radio at any locomotive.
-// The LCD shows its type and number.
-// Press ASSIGN to register yourself to that loco.
-//
-// ASSIGN sends: POST /update-crew { fromTrainNumber, toTrainNumber, locoType }
-//
-//   fromTrainNumber = last successfully registered train this session,
-//                     or the targeted loco if this is the first use
-//                     (confirms initial registration / updates locoType only).
-//   toTrainNumber   = the targeted loco's number.
-//   locoType        = the targeted loco's type code (DE6, S282, BE2, …).
-//
-// The bot updates train_number + loco_type in the DB, then refreshes the
-// train board and your Discord nickname automatically.
-//
-// FIRST-TIME REQUIREMENT
-// ───────────────────────
-// You must have run /setcrew in Discord at least once per account to link
-// your Discord ID to a train number. After that this mode handles all
-// mid-op loco changes without Discord.
-//
-// SWITCHING LOCOS MID-OP
-// ───────────────────────
-// 1. Stand alongside the new loco so it's in your crosshair.
-// 2. Open GRDN CREW: the LCD shows the loco type and number.
-//    (If the display is stale, tap Up or Down to rescan.)
-// 3. Press ASSIGN.
+// ASSIGN posts /update-crew { fromTrainNumber, toTrainNumber, locoType }, where
+// fromTrainNumber is the last train registered this session, or the targeted
+// loco on first use, which confirms the registration without changing it.
 #if COMMS_RADIO_API
 
 using System;
@@ -58,7 +32,6 @@ public class GRDNCrewState : AStateBehaviour
     // Unity coroutines run on the main thread so no volatile needed.
     private static Disp _crewResult = Disp.Idle;
 
-    // Persists for the life of the game session.
     private static string _lastRegisteredTrain = null;
 
     // ── Selection-box highlight ────────────────────────────────────────────────
@@ -101,7 +74,6 @@ public class GRDNCrewState : AStateBehaviour
     // ── Real-time targeting: updates the LCD as the player aims ──────────────────
     public override AStateBehaviour OnUpdate(CommsRadioUtility utility)
     {
-        // Pending: check if the coroutine has posted a result
         if (_disp == Disp.Pending)
         {
             var r = _crewResult;
@@ -110,15 +82,12 @@ public class GRDNCrewState : AStateBehaviour
             return this;
         }
 
-        // Success/Failure: hold until player rescans with Up/Down
         if (_disp == Disp.Success || _disp == Disp.Failure)
             return this;
 
-        // Idle: rescan each frame for a target change
         var target = ScanTarget(utility.SignalOrigin);
         var newCar = _lastScannedCar; // set as side effect of ScanTarget
 
-        // Rebuild selection box only when targeted car changes
         if (newCar != _highlightedCar)
             UpdateHighlightBox(utility, newCar);
 
@@ -133,21 +102,18 @@ public class GRDNCrewState : AStateBehaviour
     {
         switch (action)
         {
-            // Up / Down: always rescan, clearing any result or pending state
             case InputAction.Up:
             case InputAction.Down:
                 ClearHighlightBox();
                 return new GRDNCrewState(_host, ScanTarget(utility.SignalOrigin), Disp.Idle);
 
             case InputAction.Activate:
-                // Non-idle: treat as rescan
                 if (_disp != Disp.Idle)
                 {
                     ClearHighlightBox();
                     return new GRDNCrewState(_host, ScanTarget(utility.SignalOrigin), Disp.Idle);
                 }
 
-                // Nothing targeted: fresh scan
                 if (_trainNumber == null)
                 {
                     ClearHighlightBox();
@@ -174,7 +140,6 @@ public class GRDNCrewState : AStateBehaviour
             case Disp.Success: return $"Done! Train {trainNumber}";
             case Disp.Failure: return "Failed! See log";
         }
-        // Idle
         if (trainNumber == null) return "Aim at a loco";
         string prefix = !string.IsNullOrEmpty(locoType) ? locoType + "  " : "";
         return $"{prefix}{trainNumber}";
@@ -257,10 +222,8 @@ public class GRDNCrewState : AStateBehaviour
     }
 
     // ── Selection-box helpers ──────────────────────────────────────────────────
-    // Creates a cube GameObject at the car's world-axis-aligned bounds and applies
-    // VanillaMaterial.Valid (cyan) to it, which is exactly what the vanilla Clear
-    // comms radio mode does to produce the selection box shown in-game.
-    // Never touches the car's own MeshRenderers.
+    // A cube at the car's bounds with VanillaMaterial.Valid on it, as the vanilla
+    // Clear mode does. Never the car's own MeshRenderers.
 
     private static void UpdateHighlightBox(CommsRadioUtility utility, TrainCar car)
     {
@@ -272,10 +235,9 @@ public class GRDNCrewState : AStateBehaviour
 
         try
         {
-            // Compute bounds in the car's own local space so the box rotates with the loco.
-            // Using car.transform.InverseTransformPoint converts each collider's world-space
-            // center into car-local coordinates, so the resulting box aligns to the car's axes
-            // rather than the world axes, so it looks correct on curves and diagonal tracks.
+            // Bounds are computed in the car's own local space, via
+            // car.transform.InverseTransformPoint, so the box aligns to the car's axes
+            // rather than the world's and looks right on curves.
             var allColliders = car.GetComponentsInChildren<BoxCollider>();
             Bounds? localBounds = null;
 
@@ -283,7 +245,6 @@ public class GRDNCrewState : AStateBehaviour
             {
                 if (c.isTrigger) continue;
 
-                // Collider center in car-local space
                 Vector3 localCenter = car.transform.InverseTransformPoint(
                     c.transform.TransformPoint(c.center));
 
@@ -304,7 +265,6 @@ public class GRDNCrewState : AStateBehaviour
                 }
             }
 
-            // Fallback: use renderer bounds if no BoxColliders found
             if (localBounds == null)
             {
                 var renderers = car.GetComponentsInChildren<MeshRenderer>();
@@ -315,7 +275,6 @@ public class GRDNCrewState : AStateBehaviour
                 localBounds = new Bounds(localCenter, car.transform.InverseTransformVector(world.size));
             }
 
-            // Spawn a plain cube parented to the car, which inherits its rotation and position
             _highlightBox = GameObject.CreatePrimitive(PrimitiveType.Cube);
             var col = _highlightBox.GetComponent<Collider>();
             if (col != null) UnityEngine.Object.Destroy(col);
