@@ -489,21 +489,9 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			{
 				HandleGetServerInfo(ctx.Response);
 			}
-			else if (ctx.Request.HttpMethod == "GET" && text == "/debug-assemblies")
-			{
-				HandleDebugAssemblies(ctx.Response);
-			}
-			else if (ctx.Request.HttpMethod == "GET" && text == "/debug-multiplayer")
-			{
-				HandleDebugMultiplayer(ctx.Response);
-			}
 			else if (ctx.Request.HttpMethod == "GET" && text == "/locos")
 			{
 				HandleGetLocos(ctx.Response);
-			}
-			else if (ctx.Request.HttpMethod == "GET" && text == "/debug-locos")
-			{
-				HandleDebugLocos(ctx.Response);
 			}
 			else if (ctx.Request.HttpMethod == "POST" && text == "/complete-job")
 			{
@@ -512,10 +500,6 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			else if (ctx.Request.HttpMethod == "POST" && text == "/session-config")
 			{
 				HandleSessionConfig(ctx.Request, ctx.Response);
-			}
-			else if (ctx.Request.HttpMethod == "GET" && text == "/debug-boturl")
-			{
-				HandleDebugBotUrl(ctx.Response);
 			}
 			else
 			{
@@ -527,90 +511,6 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			Main.ModEntry.Logger.Error("[GRDNConnect] " + ex.Message);
 			SendJson(ctx.Response, 500, "{\"error\":\"Internal server error\"}");
 		}
-	}
-
-	private void HandleDebugMultiplayer(HttpListenerResponse res)
-	{
-		var sb = new StringBuilder();
-		sb.Append("{");
-		try
-		{
-			Assembly mpAsm = null;
-			foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
-				if (asm.GetName().Name.Equals("Multiplayer", StringComparison.OrdinalIgnoreCase))
-					{ mpAsm = asm; break; }
-
-			if (mpAsm == null) { sb.Append("\"error\":\"assembly not found\""); }
-			else
-			{
-				Type mainType = mpAsm.GetType("Multiplayer.Multiplayer");
-				if (mainType == null) { sb.Append("\"error\":\"Multiplayer.Multiplayer type not found\""); }
-				else
-				{
-					// Dump all static fields
-					sb.Append("\"fields\":[");
-					bool first = true;
-					foreach (FieldInfo f in mainType.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
-					{
-						if (!first) sb.Append(",");
-						first = false;
-						string valStr = "?";
-						try { object v = f.GetValue(null); valStr = v == null ? "null" : v.GetType().FullName; } catch { valStr = "error"; }
-						sb.Append($"{{\"name\":\"{Escape(f.Name)}\",\"type\":\"{Escape(f.FieldType.FullName)}\",\"value\":\"{Escape(valStr)}\"}}");
-					}
-					sb.Append("],");
-
-					// Dump all static properties
-					sb.Append("\"properties\":[");
-					first = true;
-					foreach (PropertyInfo p in mainType.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
-					{
-						if (!first) sb.Append(",");
-						first = false;
-						sb.Append($"{{\"name\":\"{Escape(p.Name)}\",\"type\":\"{Escape(p.PropertyType.FullName)}\"}}");
-					}
-					sb.Append("]");
-				}
-			}
-		}
-		catch (Exception ex) { sb.Append($"\"error\":\"{Escape(ex.Message)}\""); }
-		sb.Append("}");
-		SendJson(res, 200, sb.ToString());
-	}
-
-	private void HandleDebugAssemblies(HttpListenerResponse res)
-	{
-		var sb = new StringBuilder();
-		sb.Append("[");
-		bool first = true;
-		foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
-		{
-			if (!first) sb.Append(",");
-			first = false;
-			string asmName = asm.GetName().Name;
-			sb.Append($"{{\"assembly\":\"{Escape(asmName)}\"");
-
-			// For multiplayer assemblies, list all types
-			if (asmName.StartsWith("Multiplayer", StringComparison.OrdinalIgnoreCase))
-			{
-				sb.Append(",\"types\":[");
-				bool firstType = true;
-				try
-				{
-					foreach (Type t in asm.GetTypes())
-					{
-						if (!firstType) sb.Append(",");
-						firstType = false;
-						sb.Append($"\"{Escape(t.FullName)}\"");
-					}
-				}
-				catch { }
-				sb.Append("]");
-			}
-			sb.Append("}");
-		}
-		sb.Append("]");
-		SendJson(res, 200, sb.ToString());
 	}
 
 	private void HandleGetServerInfo(HttpListenerResponse res)
@@ -644,7 +544,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				}
 				else
 				{
-								// Confirmed via /debug-multiplayer: Settings field on Multiplayer.Multiplayer
+					// ServerName lives on the Settings instance held by a static field
+					// on Multiplayer.Multiplayer, not on the Settings type.
 					Type mainType = mpAsm.GetType("Multiplayer.Multiplayer");
 					FieldInfo settingsField = mainType?.GetField("Settings",
 						BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
@@ -753,7 +654,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 					jobType = ((object)job.jobType).ToString();
 					departure   = GetChainDataField(job, "chainOriginYardId");
 					destination = GetChainDataField(job, "chainDestinationYardId");
-					carCount    = GetCarGuidsFromJob(job).Count();
+					carCount    = GetCarGuidsFromJob(job).Count;
 					cargo       = GetJobCargoType(job);
 					break;
 				}
@@ -762,6 +663,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		catch { }
 
 		var (ok, error, wage) = JobCompletionHelper.TryCompleteJob(jobId);
+
+		if (ok) _jobCarGuids.Remove(jobId);
 
 		var sb = new StringBuilder();
 		sb.Append("{");
@@ -781,44 +684,6 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		}
 		sb.Append("}");
 		SendJson(res, ok ? 200 : 404, sb.ToString());
-	}
-
-	// ── GET /debug-boturl ────────────────────────────────────────────────────
-	// Returns the URL and secret source that GRDN Crew and radio integrations
-	// will use. Hit http://localhost:7230/debug-boturl in a browser while in-game
-	// to confirm the game is pointing at your bot, not at itself.
-	private void HandleDebugBotUrl(HttpListenerResponse res)
-	{
-		string sessionUrl = _sessionBotUrl;
-		string settingsUrl = HostConfig.BotUrl;
-		string activeUrl = ActiveBotUrl;
-
-		// Mask secret — show first 4 chars then ****
-		string sessionSecret = _sessionBotSecret;
-		string settingsSecret = HostConfig.BotSecret;
-		string MaskSecret(string s) =>
-			string.IsNullOrEmpty(s) ? "(empty)" :
-			(s.Length <= 4 ? "****" : s.Substring(0, 4) + "****");
-
-		// Report where activeUrl actually came from. A cfg bot_url that is not a
-		// safe address is skipped, so its presence does not mean it is in use.
-		string source =
-			!string.IsNullOrEmpty(sessionUrl)  ? "session-config (pushed by bot)" :
-			activeUrl == HostConfig.BotUrl     ? "connect.cfg (bot_url)"          :
-			"compiled default";
-
-		var sb = new StringBuilder();
-		sb.Append("{");
-		sb.Append($"\"activeUrl\":\"{Escape(activeUrl ?? "")}\",");
-		sb.Append($"\"source\":\"{Escape(source)}\",");
-		sb.Append($"\"sessionUrl\":\"{Escape(sessionUrl ?? "(not set)")}\",");
-		sb.Append($"\"settingsUrl\":\"{Escape(settingsUrl ?? "(not set)")}\",");
-		sb.Append($"\"sessionSecret\":\"{Escape(MaskSecret(sessionSecret))}\",");
-		sb.Append($"\"settingsSecret\":\"{Escape(MaskSecret(settingsSecret))}\"");
-		sb.Append("}");
-
-		Main.LogVerbose($"[GRDNConnect] /debug-boturl → activeUrl={activeUrl ?? "(null)"} source={source}");
-		SendJson(res, 200, sb.ToString());
 	}
 
 	// ── POST /session-config ──────────────────────────────────────────────────
@@ -1101,94 +966,6 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		return s?.Replace("\\", "\\\\").Replace("\"", "\\\"") ?? "";
 	}
 
-	// -------------------------------------------------------------------------
-	// GET /debug-locos
-	// Human-readable dump of the job→GUID→loco matching process.
-	// Hit this in a browser while in-game to diagnose why jobs aren't appearing.
-	private void HandleDebugLocos(HttpListenerResponse res)
-	{
-		var sb = new StringBuilder();
-		try
-		{
-			const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic
-			                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
-
-			// ── OLD APPROACH: GUID map from task trees (kept for comparison) ──────
-			sb.AppendLine("=== OLD APPROACH: task-tree GUID map ===");
-			var carGuidToJobs = new Dictionary<string, List<Job>>();
-			var activeJobs = JobCompletionHelper.GetCurrentJobsForApi();
-			if (activeJobs != null)
-			{
-				foreach (var job in activeJobs)
-				{
-					var guids = GetCarGuidsFromJob(job).ToList();
-					sb.AppendLine($"JOB {job.ID} ({job.jobType}) → {guids.Count} car GUIDs: {string.Join(", ", guids.Select(g => g.Substring(0, Math.Min(8, g.Length)) + "..."))}");
-					foreach (var g in guids)
-					{
-						if (!carGuidToJobs.TryGetValue(g, out var list))
-							carGuidToJobs[g] = list = new List<Job>();
-						if (!list.Contains(job)) list.Add(job);
-					}
-				}
-			}
-			else
-			{
-				sb.AppendLine("activeJobs is NULL");
-			}
-			sb.AppendLine($"Total GUIDs in map: {carGuidToJobs.Count}");
-
-			// ── NEW APPROACH: car → logicCar → Job field scan ────────────────────
-			sb.AppendLine("\n=== NEW APPROACH: logicCar field scan ===");
-			foreach (var loco in AllLocos())
-			{
-				sb.AppendLine($"\nLOCO: {loco.ID} | trainset cars: {loco.trainset?.cars?.Count ?? 0}");
-				if (loco.trainset?.cars == null) { sb.AppendLine("  (no trainset)"); continue; }
-
-				foreach (var coupled in loco.trainset.cars)
-				{
-					if (coupled == null) { sb.AppendLine("  car: null"); continue; }
-					var guid = coupled.logicCar?.carGuid ?? "(no logicCar)";
-					var shortGuid = guid.Length > 8 ? guid.Substring(0, 8) + "..." : guid;
-					var oldMatch = carGuidToJobs.ContainsKey(guid);
-
-					// New scan: find Job refs directly on logicCar
-					var foundJobs = new List<string>();
-					if (coupled.logicCar != null)
-					{
-						var lc  = coupled.logicCar;
-						var lct = ((object)lc).GetType();
-						foreach (var fi in lct.GetFields(bf))
-						{
-							try { if (fi.GetValue(lc) is Job j) foundJobs.Add($"{fi.Name}={j.ID}"); }
-							catch { }
-						}
-						foreach (var pi in lct.GetProperties(bf))
-						{
-							try { if (pi.GetValue(lc) is Job j) foundJobs.Add($"{pi.Name}={j.ID}"); }
-							catch { }
-						}
-					}
-
-					string newResult = foundJobs.Count > 0
-						? string.Join(", ", foundJobs)
-						: "none";
-					sb.AppendLine($"  car: {coupled.ID ?? "?"} | guid: {shortGuid} | old: {oldMatch} | new: {newResult}");
-				}
-			}
-		}
-		catch (Exception ex)
-		{
-			sb.AppendLine("ERROR: " + ex.Message + "\n" + ex.StackTrace);
-		}
-
-		res.StatusCode = 200;
-		res.ContentType = "text/plain";
-		var bytes = Encoding.UTF8.GetBytes(sb.ToString());
-		res.ContentLength64 = bytes.Length;
-		res.OutputStream.Write(bytes, 0, bytes.Length);
-		res.OutputStream.Close();
-	}
-
 	// GET /locos
 	// Returns every locomotive in the world with the jobs currently on its
 	// trainset, matched by car GUID through the active job task trees.
@@ -1236,8 +1013,11 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				var activeJobs = JobCompletionHelper.GetCurrentJobsForApi();
 				if (activeJobs != null)
 				{
+					var activeJobIds = new HashSet<string>();
+
 					foreach (var job in activeJobs)
 					{
+						activeJobIds.Add(job.ID);
 						foreach (var guid in GetCarGuidsFromJob(job))
 						{
 							if (!carGuidToJobs.TryGetValue(guid, out var jlist))
@@ -1245,6 +1025,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 							if (!jlist.Contains(job)) jlist.Add(job);
 						}
 					}
+
+					PruneCarGuidCache(activeJobIds);
 				}
 				Main.LogVerbose($"[GRDNConnect] /locos: {carGuidToJobs.Count} car GUID(s) mapped");
 			}
@@ -1462,146 +1244,66 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		return null;
 	}
 
-	/// <summary>
-	/// Returns all logic-car carGuids associated with a Job.
-	///
-	/// Primary path: job.jobChainController.carsForJobChain
-	///   Set at chain creation for every job type (Transport, ShuntingLoad, etc.)
-	///   — no task-tree traversal needed, works regardless of accept state.
-	///
-	/// Fallback: recursive task-tree scan (works for Transport / WarehouseTask
-	///   which expose a 'cars' field; kept for safety).
-	/// </summary>
-	private IEnumerable<string> GetCarGuidsFromJob(Job job)
+	// Cars per job, keyed by job ID. A job's car list is fixed once its chain is
+	// built, so the walk runs once per job rather than once per /locos rebuild.
+	private readonly Dictionary<string, List<string>> _jobCarGuids =
+		new Dictionary<string, List<string>>();
+
+	// Returns the logic-car GUIDs of every car in a job.
+	private List<string> GetCarGuidsFromJob(Job job)
 	{
+		if (job == null) return new List<string>();
+
+		string jobId = job.ID;
+		if (!string.IsNullOrEmpty(jobId)
+			&& _jobCarGuids.TryGetValue(jobId, out List<string> cached))
+			return cached;
+
 		var guids = new List<string>();
 		try
 		{
-			const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic
-			                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
-			Type jobType = ((object)job).GetType();
-
-			// ── Primary: jobChainController.carsForJobChain ──────────────────────
-			object jcc = jobType.GetField("jobChainController", bf)?.GetValue(job)
-			          ?? jobType.GetProperty("jobChainController", bf)?.GetValue(job);
-
-			if (jcc != null)
-			{
-				Type jccType = jcc.GetType();
-				object carsObj = jccType.GetField("carsForJobChain", bf)?.GetValue(jcc)
-				              ?? jccType.GetProperty("carsForJobChain", bf)?.GetValue(jcc);
-
-				if (carsObj is IEnumerable carsList)
-				{
-					foreach (var car in carsList)
-					{
-						if (car == null) continue;
-						Type ct = car.GetType();
-						string g = ct.GetProperty("carGuid", bf)?.GetValue(car)?.ToString()
-						        ?? ct.GetField("carGuid",    bf)?.GetValue(car)?.ToString();
-						if (!string.IsNullOrEmpty(g) && g.Length >= 8) guids.Add(g);
-					}
-				}
-
-				if (guids.Count > 0)
-				{
-					Main.LogVerbose($"[GRDNConnect] Job '{job.ID}': {guids.Count} car(s) via carsForJobChain");
-					return guids;
-				}
-			}
-
-			// ── Fallback: recursive task-tree scan ────────────────────────────────
-			object taskList = jobType.GetField("tasks", bf)?.GetValue(job)
-			               ?? jobType.GetProperty("tasks", bf)?.GetValue(job);
-
-			if (taskList is IEnumerable tasks)
-				foreach (var task in tasks)
-					ExtractCarGuids(task, guids, 0);
-
-			Main.LogVerbose($"[GRDNConnect] Job '{job.ID}': {guids.Count} car(s) via task-tree fallback");
+			if (job.tasks != null)
+				foreach (Task task in job.tasks)
+					CollectCarGuids(task, guids, 0);
 		}
 		catch (Exception ex)
 		{
+			// A partial walk is not cached, so the next read retries.
 			Main.ModEntry.Logger.Error("[GRDNConnect] GetCarGuidsFromJob: " + ex.Message);
+			return guids;
 		}
+
+		if (!string.IsNullOrEmpty(jobId)) _jobCarGuids[jobId] = guids;
+		Main.LogVerbose($"[GRDNConnect] Job '{jobId}': {guids.Count} car(s)");
 		return guids;
 	}
 
-	/// <summary>
-	/// Recursively extracts carGuid strings from a task object (and any sub-tasks).
-	/// Scans every field and property on the task — no hardcoded field names needed.
-	/// For each enumerable member, tries to read carGuid directly (Car/logic layer)
-	/// or via logicCar.carGuid (TrainCar/physical layer). When an item is neither
-	/// (e.g. a CarsPerTrack wrapper), recurses one level deeper into that item.
-	/// </summary>
-	private void ExtractCarGuids(object task, List<string> guids, int depth = 0)
+	// TaskData is the game's own view of a task, so the cars and any nested tasks
+	// are read straight off it. The depth cap guards a malformed tree.
+	private static void CollectCarGuids(Task task, List<string> guids, int depth)
 	{
 		if (task == null || depth > 5) return;
-		try
-		{
-			Type t = task.GetType();
-			const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic
-			                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
 
-			// Scan every field and property — no guessing on names
-			var members = t.GetFields(bf).Cast<MemberInfo>()
-			               .Concat(t.GetProperties(bf).Cast<MemberInfo>());
+		TaskData data = task.GetTaskData();
+		if (data == null) return;
 
-			foreach (var member in members)
-			{
-				object val;
-				try
-				{
-					val = member is FieldInfo fi
-					    ? fi.GetValue(task)
-					    : ((PropertyInfo)member).GetValue(task);
-				}
-				catch { continue; }
+		if (data.cars != null)
+			foreach (Car car in data.cars)
+				if (!string.IsNullOrEmpty(car?.carGuid)) guids.Add(car.carGuid);
 
-				if (val == null || val is string) continue;
-				if (!(val is IEnumerable items)) continue;
+		if (data.nestedTasks != null)
+			foreach (Task nested in data.nestedTasks)
+				CollectCarGuids(nested, guids, depth + 1);
+	}
 
-				foreach (var item in items)
-				{
-					if (item == null) continue;
-					var ct = item.GetType();
+	// Jobs leave currentJobs when they complete, expire or are abandoned.
+	private void PruneCarGuidCache(HashSet<string> activeJobIds)
+	{
+		List<string> stale = null;
+		foreach (string id in _jobCarGuids.Keys)
+			if (!activeJobIds.Contains(id)) (stale ??= new List<string>()).Add(id);
 
-					// Direct carGuid (Car / logic layer)
-					string g = ct.GetProperty("carGuid", bf)?.GetValue(item)?.ToString()
-					        ?? ct.GetField("carGuid",    bf)?.GetValue(item)?.ToString();
-
-					// Fallback: TrainCar (physical layer) → logicCar.carGuid
-					if (string.IsNullOrEmpty(g))
-					{
-						object lc = ct.GetProperty("logicCar", bf)?.GetValue(item)
-						         ?? ct.GetField("logicCar",    bf)?.GetValue(item);
-						if (lc != null)
-						{
-							var lct = lc.GetType();
-							g = lct.GetProperty("carGuid", bf)?.GetValue(lc)?.ToString()
-							 ?? lct.GetField("carGuid",    bf)?.GetValue(lc)?.ToString();
-						}
-					}
-
-					if (!string.IsNullOrEmpty(g) && g.Length >= 8)
-					{
-						guids.Add(g);
-					}
-					else if (!(item is UnityEngine.Object) && !(item is string))
-					{
-						// Wrapper object (e.g. CarsPerTrack) — look inside it for Car lists
-						ExtractCarGuids(item, guids, depth + 1);
-					}
-				}
-			}
-
-			// Recurse into nested task lists (SequentialTasks, ParallelTasks, etc.)
-			var sub = t.GetMethod("GetTaskList",
-				BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-			if (sub?.Invoke(task, null) is IEnumerable subTasks)
-				foreach (var subTask in subTasks)
-					ExtractCarGuids(subTask, guids, depth + 1);
-		}
-		catch { }
+		if (stale == null) return;
+		foreach (string id in stale) _jobCarGuids.Remove(id);
 	}
 }
