@@ -19,6 +19,17 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	// HandleRequest touches the game and may only run on the main thread.
 	private readonly System.Collections.Concurrent.ConcurrentQueue<HttpListenerContext> _inbox =
 		new System.Collections.Concurrent.ConcurrentQueue<HttpListenerContext>();
+
+	// cloudflared forwards from loopback, so the local-only check does not bound
+	// what the tunnel lets through. Serving the whole queue would hand the frame
+	// to whoever is sending; past the limit a caller is told to come back.
+	private const int ServedPerFrame = 2;
+	private const int InboxLimit     = 32;
+
+	// Counted on the pool thread and reported from Update: the UMM logger is only
+	// touched from the main thread.
+	private int _refusedRemote;
+	private int _refusedBusy;
 	private static GRDNConnectBehaviour _instance;
 	private static int _activePort = -1;   // port the listener is currently bound to
 
@@ -204,8 +215,12 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	{
 		PerfMeter.Sample(Time.unscaledDeltaTime);
 
-		while (_inbox.TryDequeue(out HttpListenerContext ctx))
+		ReportRefusals();
+
+		for (int served = 0; served < ServedPerFrame; served++)
 		{
+			if (!_inbox.TryDequeue(out HttpListenerContext ctx)) break;
+
 			// Read before the handler runs: it closes the response and disposes the
 			// context.
 			string perfPath = "/";
@@ -355,24 +370,57 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	// idle listener costs the frame nothing.
 	private void BeginAccept()
 	{
-		HttpListener listener = _listener;
-		if (listener == null || !listener.IsListening) return;
-
-		try { listener.BeginGetContext(OnContext, listener); }
+		// IsListening throws once the listener is disposed, so the read is inside
+		// the try as well. A null or stopped listener ends the loop.
+		try
+		{
+			HttpListener listener = _listener;
+			if (listener != null && listener.IsListening)
+				listener.BeginGetContext(OnContext, listener);
+		}
 		catch { }
 	}
 
-	// Pool thread. Queues the request for Update and asks for the next one, so a
-	// second request is accepted while the first waits for a frame. Nothing here
-	// may touch the game.
+	// Pool thread. Nothing from here down may touch the game or the UMM logger.
 	private void OnContext(IAsyncResult async)
 	{
 		var listener = (HttpListener)async.AsyncState;
 
-		try { _inbox.Enqueue(listener.EndGetContext(async)); }
-		catch { return; }
+		HttpListenerContext ctx;
+		try { ctx = listener.EndGetContext(async); }
+		catch
+		{
+			// A client that drops mid-handshake throws here, and that must not stop
+			// the listener. BeginAccept decides whether there is still one to use.
+			BeginAccept();
+			return;
+		}
+
+		try { Triage(ctx); }
+		catch { }
 
 		BeginAccept();
+	}
+
+	// Pool thread. Answers what needs no game state and queues the rest, so a
+	// LAN scan and a flood both cost the frame nothing.
+	private void Triage(HttpListenerContext ctx)
+	{
+		if (!IsLocalRequest(ctx.Request.RemoteEndPoint))
+		{
+			System.Threading.Interlocked.Increment(ref _refusedRemote);
+			SendJson(ctx.Response, 403, "");
+			return;
+		}
+
+		if (_inbox.Count >= InboxLimit)
+		{
+			System.Threading.Interlocked.Increment(ref _refusedBusy);
+			SendJson(ctx.Response, 503, "{\"error\":\"Busy\"}");
+			return;
+		}
+
+		_inbox.Enqueue(ctx);
 	}
 
 	private void HandleRequest(HttpListenerContext ctx)
@@ -380,16 +428,6 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		string text = ctx.Request.Url.AbsolutePath.ToLower();
 		try
 		{
-			// The prefix accepts any Host so the tunnel can reach it, which leaves this
-			// check as the only thing keeping the listener local. It runs before
-			// routing, so it covers every route.
-			if (!IsLocalRequest(ctx.Request.RemoteEndPoint))
-			{
-				LogRefusedRemoteRequest();
-				SendJson(ctx.Response, 403, "");
-				return;
-			}
-
 			// Reject all other requests if this player is not the host/singleplayer.
 			// Checked per-request so the state is current (not locked in at startup).
 			if (!IsHostOrSingleplayer())
@@ -826,21 +864,34 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	// Port 7230 is open on every interface, so a LAN scan could otherwise drive
-	// one log write per request. Throttled on the same quiet period as the
-	// session-config refusals.
+	// one log write per request. The counts accumulate while the throttle is
+	// closed, so waiting loses nothing.
 	private static DateTime _lastRemoteRefusalLog = DateTime.MinValue;
 
-	private static void LogRefusedRemoteRequest()
+	// Main thread: the UMM logger is not touched from the pool thread.
+	private void ReportRefusals()
 	{
+		if (System.Threading.Volatile.Read(ref _refusedRemote) == 0
+			&& System.Threading.Volatile.Read(ref _refusedBusy) == 0) return;
+
 		DateTime now = DateTime.UtcNow;
 		if (_lastRemoteRefusalLog != DateTime.MinValue
 			&& (now - _lastRemoteRefusalLog).TotalSeconds < RefusalLogQuietSeconds)
 			return;
 
 		_lastRemoteRefusalLog = now;
-		Main.ModEntry.Logger.Warning(
-			"[GRDNConnect] Refused a request that did not come from this PC. Port "
-			+ _activePort + " answers local callers only.");
+		int remote = System.Threading.Interlocked.Exchange(ref _refusedRemote, 0);
+		int busy   = System.Threading.Interlocked.Exchange(ref _refusedBusy, 0);
+
+		if (remote > 0)
+			Main.ModEntry.Logger.Warning(
+				$"[GRDNConnect] Refused {remote} request(s) from off this PC. Port "
+				+ _activePort + " answers local callers only.");
+
+		if (busy > 0)
+			Main.ModEntry.Logger.Warning(
+				$"[GRDNConnect] Answered {busy} request(s) with 503: more than "
+				+ InboxLimit + " were already waiting.");
 	}
 
 	private void SendJson(HttpListenerResponse res, int code, string json)
