@@ -67,6 +67,11 @@ public class GRDNCrewState : AStateBehaviour
     // The VanillaMaterial.Valid material is designed for this cube, NOT for the
     // car's own MeshRenderers (applying it there tints the entire viewport).
     private static TrainCar    _lastScannedCar  = null; // side effect of ScanTarget
+
+    // ScanTarget runs every frame. The raycast has to repeat, but the number and
+    // the type are fixed for a given car, so they are worked out once per car.
+    private static TrainCar _scannedCar;
+    private static (string num, string type) _scannedResult;
     private static TrainCar    _highlightedCar  = null; // which car the box currently shows
     private static GameObject  _highlightBox    = null; // active cube, or null
 
@@ -201,11 +206,14 @@ public class GRDNCrewState : AStateBehaviour
             if (car == null || !car.IsLoco) { _lastScannedCar = null; return (null, null); }
 
             _lastScannedCar = car;
-            var match  = Regex.Match(car.ID ?? "", @"(\d+)$");
-            string num = match.Success ? match.Groups[1].Value : car.ID;
+            if (car == _scannedCar) return _scannedResult;
+
+            string num  = TrainId.TrailingDigits(car.ID) ?? car.ID;
             string type = RadioIntegration.MapCarType(((object)car.carType).ToString());
 
-            return (num, type);
+            _scannedCar    = car;
+            _scannedResult = (num, type);
+            return _scannedResult;
         }
         catch (Exception ex)
         {

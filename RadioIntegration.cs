@@ -31,10 +31,29 @@ public static class RadioIntegration
     /// Live channel list for GRDN RADIO.
     /// Prefers channels pushed via /session-config; falls back to UMM settings.
     /// </summary>
-    internal static List<(string name, string vcId)> ActiveChannels =>
-        _sessionChannels.Count > 0
-            ? _sessionChannels
-            : ParseChannels(HostConfig.RadioChannelsJson);
+    internal static List<(string name, string vcId)> ActiveChannels
+    {
+        get
+        {
+            if (_sessionChannels.Count > 0) return _sessionChannels;
+
+            // Compared by reference: HostConfig hands out a new string whenever the
+            // file is read, so an unchanged reference means an unchanged list.
+            string json = HostConfig.RadioChannelsJson;
+            if (!ReferenceEquals(json, _cfgChannelsJson))
+            {
+                _cfgChannels     = ParseChannels(json);
+                _cfgChannelsJson = json;
+            }
+
+            return _cfgChannels;
+        }
+    }
+
+    // The connect.cfg channels, parsed once per reload rather than once per read.
+    private static string _cfgChannelsJson;
+    private static List<(string name, string vcId)> _cfgChannels
+        = new List<(string, string)>();
 
     /// <summary>
     /// The channels array exactly as the bot sent it, kept so the host can relay it
@@ -237,8 +256,7 @@ public static class RadioIntegration
 
             if (loco == null) return null;
 
-            var match = System.Text.RegularExpressions.Regex.Match(loco.ID ?? "", @"(\d+)$");
-            return match.Success ? match.Groups[1].Value : loco.ID;
+            return TrainId.TrailingDigits(loco.ID) ?? loco.ID;
         }
         catch (Exception ex)
         {
