@@ -513,10 +513,13 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		//IL_00cc: Unknown result type (might be due to invalid IL or missing references)
 		IEnumerable<Job> currentJobsForApi = JobCompletionHelper.GetCurrentJobsForApi();
 		List<string> list = new List<string>();
+		var live = new HashSet<Job>();
+
 		if (currentJobsForApi != null)
 		{
 			foreach (Job item in currentJobsForApi)
 			{
+				live.Add(item);
 				string jobState = JobCompletionHelper.GetJobState(item);
 				JobDetails det = DetailsFor(item);
 				string s = det.Departure ?? "-";
@@ -546,7 +549,12 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				obj[10] = "\"}";
 				list.Add(string.Concat(obj));
 			}
+
+			// Trimmed here as well as in /locos, which skips its job walk entirely
+			// when the live train board is off.
+			PruneJobDetails(live);
 		}
+
 		SendJson(res, 200, "[" + string.Join(",", list) + "]");
 	}
 
