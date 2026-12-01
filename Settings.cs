@@ -46,9 +46,6 @@ public class Settings : UnityModManager.ModSettings, IDrawable
     //   public bool InterchangeMode = false;
 
     // ── Diagnostics / performance ─────────────────────────────────────────────
-    // The Defect Detector toggle was removed here: the monitor is shelved and never
-    // attached, so the setting did nothing. DefectMonitor.cs is kept intact for a
-    // possible revival, and the toggle comes back with it.
 
     [Draw("Verbose Logging — extra per-job / per-request diagnostic logging. Leave OFF during ops to avoid log spam and main-thread disk I/O. Errors and warnings are always logged.")]
     public bool VerboseLogging = false;
