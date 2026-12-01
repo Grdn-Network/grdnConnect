@@ -26,17 +26,15 @@ public partial class GRDNConnectBehaviour
 				return;
 			}
 
-			// Reject all other requests if this player is not the host/singleplayer.
-			// Checked per-request so the state is current (not locked in at startup).
+			// Checked per request, so the role is current rather than fixed at startup.
 			if (!IsHostOrSingleplayer())
 			{
 				SendJson(ctx.Response, 403, "{\"error\":\"Not the host\"}");
 				return;
 			}
 
-			// Liveness only, so the answer carries nothing about the session. Confirms
-			// that a tunnel reaches the mod, including while setting up
-			// Cloudflare Access (see docs/cloudflare-access.md).
+			// Liveness only, so the answer says nothing about the session. Confirms a
+			// tunnel reaches the mod (see docs/cloudflare-access.md).
 			if (ctx.Request.HttpMethod == "GET" && text == "/ping")
 			{
 				SendJson(ctx.Response, 200, "{\"ok\":true}");
@@ -80,7 +78,6 @@ public partial class GRDNConnectBehaviour
 
 		try
 		{
-			// Target the Multiplayer assembly by name.
 			Assembly mpAsm = null;
 			foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
 			{
@@ -135,18 +132,14 @@ public partial class GRDNConnectBehaviour
 		string nameJson = !string.IsNullOrEmpty(serverName) ? $"\"{Escape(serverName)}\"" : "null";
 		string passJson = !string.IsNullOrEmpty(password)   ? $"\"{Escape(password)}\"" : "null";
 
-		// interchangeMode is still reported, hard-coded false, because the setting is
-		// shelved (see Settings.cs). The key stays in the payload so the response shape
-		// does not change for anything already reading it; the bot treats it as false
-		// either way. To revive, put Main.Settings.InterchangeMode back here.
+		// interchangeMode stays in the payload, hard-coded false, so the response shape
+		// does not change for anything already reading it.
 		SendJson(res, 200,
 			$"{{\"serverName\":{nameJson},\"password\":{passJson},\"interchangeMode\":false}}");
 	}
 
 	private unsafe void HandleGetJobs(HttpListenerResponse res)
 	{
-		//IL_00c7: Unknown result type (might be due to invalid IL or missing references)
-		//IL_00cc: Unknown result type (might be due to invalid IL or missing references)
 		IEnumerable<Job> currentJobsForApi = JobCompletionHelper.GetCurrentJobsForApi();
 		List<string> list = new List<string>();
 		var live = new HashSet<Job>();
@@ -259,14 +252,11 @@ public partial class GRDNConnectBehaviour
 		SendJson(res, ok ? 200 : 404, sb.ToString());
 	}
 
-	// ── POST /session-config ──────────────────────────────────────────────────
-	// Called by the bot when an ops session opens (/session start), and again
-	// whenever the crew channel list changes.
+	// ── POST /session-config ──────────────────────────────────
 	// Body: { "botUrl": "...", "secret": "...", "channels": [...] }
 	//
-	// "secret" is this host's token and never leaves the host. Stored in static
-	// fields so the radio modes always have the current bot address without any UMM
-	// settings entry.
+	// "secret" is this host's token and never leaves the host. Held in static
+	// fields so the radio modes always have the current address with no UMM entry.
 	private void HandleSessionConfig(HttpListenerRequest req, HttpListenerResponse res)
 	{
 		string json;
@@ -276,10 +266,9 @@ public partial class GRDNConnectBehaviour
 		string botUrl = ExtractJsonString(json, "botUrl");
 		string secret = ExtractJsonString(json, "secret");
 
-		// A session config is an address together with the token to use on it. Half
-		// a body would pair one of them with whatever the host already held, so both
-		// have to be present. An empty secret counts as present and clears the
-		// stored token.
+		// A config is an address together with the token to use on it. Half a body
+		// would pair one with whatever the host already held, so both must be present.
+		// An empty secret counts as present and clears the stored token.
 		if (string.IsNullOrEmpty(botUrl) || secret == null)
 		{
 			LogIncompletePush();
@@ -287,11 +276,10 @@ public partial class GRDNConnectBehaviour
 			return;
 		}
 
-		// The pushed address is where this host sends its own token, so it has to be
-		// the bot this host already knows. A body that fails the check is dropped
-		// whole: its secret and channel list are worth no more than its address.
-		// What gets stored is rebuilt from the parsed form, so the address checked
-		// here and the address later connected to cannot be read differently.
+		// The pushed address is where this host sends its own token, so it has to be a
+		// bot this host already knows. A body that fails is dropped whole. What gets
+		// stored is rebuilt from the parsed form, so the address checked here and the
+		// one later connected to cannot be read differently.
 		string accepted = AcceptedBotUrl(botUrl);
 		if (accepted == null)
 		{
@@ -300,9 +288,8 @@ public partial class GRDNConnectBehaviour
 			return;
 		}
 
-		// The bot also sends "clientSecret". Nothing reads it here: a client asks
-		// the host to make its bot calls, see BotCall, so the only token in play is
-		// this host's.
+		// The bot also sends "clientSecret". Nothing reads it: a client asks the host
+		// to make its bot calls, so the only token in play is this host's.
 
 		_sessionBotUrl = accepted;
 		// An empty secret clears the stored token.
@@ -314,9 +301,8 @@ public partial class GRDNConnectBehaviour
 		Main.ModEntry.Logger.Log(
 			$"[GRDNConnect] Session config received: url={_sessionBotUrl}");
 
-		// Push it straight out to any client already connected. Without this a client
-		// who joined before /session start would hold nothing until their next retry.
-		// Skipped internally when nothing changed since the last push.
+		// Straight out to any client already connected, who would otherwise hold
+		// nothing until their next retry. No-ops when nothing changed.
 		ConnectMpChannel.BroadcastSessionConfig(
 			HostHasBotConfig,
 			RadioIntegration.SessionChannelsJson ?? HostConfig.RadioChannelsJson ?? "[]");
@@ -367,15 +353,11 @@ public partial class GRDNConnectBehaviour
 	}
 
 	// GET /locos
-	// Returns every locomotive in the world with the jobs currently on its
-	// trainset, matched by car GUID through the active job task trees.
+	// Every locomotive with the jobs on its consist, matched by car GUID.
 	// Shape: [{ locoId, locoType, jobs: [{ jobId, type, departure, destination }] }]
-	// -------------------------------------------------------------------------
 
-	// /locos is polled by the bot, by RemoteDispatch, and by any browser tab left
-	// open on the board. Rebuilding it per caller multiplied the whole cost (job
-	// task-tree reflection plus a scene walk) by the number of pollers. A short
-	// cache makes N pollers cost the same as one. Two seconds is far below the
-	// ~30 s poll interval, so no poller can miss a job change because of it.
+	// Polled by the bot, by RemoteDispatch and by any browser tab left on the
+	// board, so a short cache makes N pollers cost the same as one. Two seconds is
+	// far below the 30 s poll interval, so no poller misses a job change.
 	private const float LocosCacheSec = 2f;
 }

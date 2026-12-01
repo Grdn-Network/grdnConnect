@@ -16,17 +16,15 @@ public partial class GRDNConnectBehaviour
 		 RadioIntegration.SessionChannelsJson ?? HostConfig.RadioChannelsJson ?? "[]");
 
 	/// <summary>
-	/// True once this host can reach the bot, which is what "an ops session is open"
-	/// means from a client's point of view. A client is told this rather than
-	/// being given the URL and token.
+	/// True once this host can reach the bot, which is what an open ops session
+	/// means to a client. A client is told this rather than given the URL and token.
 	/// </summary>
 	private static bool HostHasBotConfig =>
 		!string.IsNullOrEmpty(_sessionBotUrl ?? HostConfig.BotUrl)
 		&& !string.IsNullOrEmpty(_sessionBotSecret ?? HostConfig.BotSecret);
 
 	/// <summary>
-	/// Client side: config just arrived from the host over the packet channel.
-	/// An empty botUrl means the host has not started an ops session yet, so the
+	/// Client side: an empty botUrl means the host has no ops session yet, so the
 	/// stored config is kept and the retry loop asks again.
 	/// </summary>
 	internal static void ApplySessionConfigFromHost(bool sessionActive, string channelsJson)
@@ -39,33 +37,28 @@ public partial class GRDNConnectBehaviour
 
 		_clientSessionActive = true;
 
-		// Channels ride along with the config, so a client needs no bot access to
-		// fill its radio dial.
+		// Channels ride along, so a client needs no bot access to fill its dial.
 		RadioIntegration.ApplyChannelsJson(channelsJson);
 
 		Main.ModEntry.Logger.Log("[GRDNConnect] Client session config received.");
 	}
 
-	/// <summary>
-	/// Client side: true once the host has reported an open ops session, which is
-	/// when a radio action is worth relaying.
-	/// </summary>
+	/// <summary>Client side: set once the host reports an open session.</summary>
 	private static bool _clientSessionActive;
 
 	/// <summary>
-	/// Client side: forget what the previous host reported. Called when a client
-	/// session starts or stops, so reconnecting to a different host starts clean
-	/// instead of inheriting "already configured" or "refused on version".
+	/// Called when a client session starts or stops, so reconnecting to a different
+	/// host does not inherit "already configured" or "refused on version".
 	/// </summary>
 	internal static void ResetClientSessionState() => _clientSessionActive = false;
 
 	/// <summary>
-	/// Host side: run a bot call a client asked for, then send the answer back.
-	/// The route was checked against BotCall's allowlist before this is reached.
+	/// Host side: run a bot call a client asked for and send the answer back. The
+	/// route was checked against BotCall's allowlist before this is reached.
 	/// </summary>
 	/// <remarks>
-	/// The player is passed as object, not an MPAPI type: this file has to compile
-	/// without MultiplayerAPI.dll, so only ConnectMpChannel may name those types.
+	/// The player is passed as object: this file compiles without MultiplayerAPI.dll,
+	/// so only ConnectMpChannel may name those types.
 	/// </remarks>
 	internal static void RelayBotCallForClient(
 		object sender, string senderName, byte requestId, string route, string bodyJson)
@@ -96,11 +89,9 @@ public partial class GRDNConnectBehaviour
 			sender, requestId, result.Ok, result.ResponseJson, result.Error);
 	}
 
-	// ── Client config request loop ────────────────────────────────────────────
-	// Asks the host over the DVMP packet channel until it confirms a session. One
-	// small packet per retry, and the host also broadcasts on /session start, so
-	// this is mostly a safety net for a client that connected before the packet
-	// handler was registered.
+	// ── Client config request loop ───────────────────────────────
+	// A safety net: the host broadcasts on /session start, so this only matters for
+	// a client that connected before the packet handler was registered.
 	private IEnumerator RequestClientConfigLoop()
 	{
 		// Let the multiplayer session settle before the first ask.
@@ -108,7 +99,6 @@ public partial class GRDNConnectBehaviour
 
 		for (int attempt = 0; attempt < 40; attempt++)
 		{
-			// Stop once the host has confirmed a session.
 			if (_clientSessionActive) yield break;
 
 			// Version refusal is terminal. Neither build changes mid-session, so

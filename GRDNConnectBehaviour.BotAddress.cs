@@ -8,18 +8,15 @@ using System.Linq;
 public partial class GRDNConnectBehaviour
 {
 	/// <summary>
-	/// The bot's base URL for this session.
-	/// Priority: session-config push → connect.cfg → public default (GRDNDefaults.BotUrl).
-	/// A pushed address has already been checked against the pinned bots; a cfg
-	/// address is checked here, by the same rule.
+	/// The bot's base URL for this session: the session-config push, else
+	/// connect.cfg, else the public default. A pushed address was already checked
+	/// against the pinned bots; a cfg address is checked here by the same rule.
 	/// </summary>
 	internal static string ActiveBotUrl =>
 		!string.IsNullOrEmpty(_sessionBotUrl) ? _sessionBotUrl : ConfiguredOrDefaultBotUrl;
 
-	/// <summary>
-	/// connect.cfg's bot_url when it parses and is a safe address, otherwise the
-	/// compiled default. Anything else is skipped and logged once per load.
-	/// </summary>
+	/// <summary>connect.cfg's bot_url when it parses and is safe, else the compiled
+	/// default. Anything else is skipped and logged once per load.</summary>
 	private static string ConfiguredOrDefaultBotUrl
 	{
 		get
@@ -36,9 +33,8 @@ public partial class GRDNConnectBehaviour
 	}
 
 	/// <summary>
-	/// The bot's shared secret for this session.
-	/// Priority: session-config push → connect.cfg → none.
-	/// No secret is baked into the mod; it arrives at runtime via /session-config.
+	/// The bot's shared secret: the session-config push, else connect.cfg, else
+	/// none. No secret is compiled in; it arrives at runtime.
 	/// </summary>
 	internal static string ActiveBotSecret =>
 		!string.IsNullOrEmpty(_sessionBotSecret)        ? _sessionBotSecret        :
@@ -55,11 +51,10 @@ public partial class GRDNConnectBehaviour
 	private static bool _loggedCfgAddressSkipped;
 
 	/// <summary>
-	/// A host accepts a session-config push from its configured bot or from the
-	/// official one: connect.cfg's bot_url when the host set a usable one, and
-	/// GRDNDefaults.BotUrl. Both, because a stale bot_url would otherwise refuse
-	/// the official bot, and the official address alone would refuse a
-	/// self-hosted one. Neither is set by whoever sent the push.
+	/// A host accepts a push from its configured bot or from the official one. Both,
+	/// because a stale bot_url would otherwise refuse the official bot and the
+	/// official address alone would refuse a self-hosted one. Neither is set by
+	/// whoever sent the push.
 	/// <para>
 	/// A cfg address counts only when it is https or loopback, so the host token
 	/// never travels in cleartext off the machine.
@@ -82,34 +77,29 @@ public partial class GRDNConnectBehaviour
 		return bots;
 	}
 
-	/// <summary>
-	/// An address the host token may be sent to: loopback, or https. The token
-	/// never travels in cleartext off the machine.
+	/// <summary>An address the host token may be sent to: loopback, or https.
 	/// </summary>
 	private static bool IsSafeBotAddress(Uri u) =>
 		u.IsLoopback
 		|| string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
 
-	/// <summary>Same scheme, host and port. Path and query are not compared,
-	/// since those stay on the bot's own side.</summary>
+	/// <summary>Same scheme, host and port. Path and query stay the bot's own
+	/// business.</summary>
 	private static bool SamePlace(Uri a, Uri b) =>
 		string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase)
 		&& string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase)
 		&& a.Port == b.Port;
 
 	/// <summary>
-	/// Scheme, host, port and path rebuilt from the parsed form, so the result
-	/// parses the same way wherever it is read again. Authority carries host and
-	/// port and never userinfo, which the rebuild therefore drops along with any
-	/// query and fragment.
+	/// Rebuilt from the parsed form so it parses the same way wherever it is read
+	/// again. Authority carries host and port but never userinfo, which this drops
+	/// along with any query and fragment.
 	/// </summary>
 	private static string Rebuild(Uri u) =>
 		(u.Scheme + "://" + u.Authority + u.AbsolutePath).TrimEnd('/');
 
-	/// <summary>
-	/// A pushed botUrl, rebuilt, when it is one of the pinned bots. Null when it
-	/// is anything else.
-	/// </summary>
+	/// <summary>A pushed botUrl, rebuilt, when it is a pinned bot. Null
+	/// otherwise.</summary>
 	private static string AcceptedBotUrl(string pushedUrl)
 	{
 		if (!Uri.TryCreate(pushedUrl, UriKind.Absolute, out Uri pushed)) return null;
@@ -131,10 +121,8 @@ public partial class GRDNConnectBehaviour
 			$"{GRDNDefaults.BotUrl} instead. Change the line or remove it.");
 	}
 
-	/// <summary>
-	/// True when the throttle allows another refusal line. Every refusal shares it,
-	/// so the rate holds however many reasons there are to refuse.
-	/// </summary>
+	/// <summary>Every refusal shares one throttle, so the rate holds however many
+	/// reasons there are to refuse.</summary>
 	private static bool MayLogRefusal()
 	{
 		DateTime now = DateTime.UtcNow;

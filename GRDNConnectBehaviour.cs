@@ -16,9 +16,8 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 	private static GRDNConnectBehaviour _instance;
 	private static int _activePort = -1;   // port the listener is currently bound to
 
-	// ── Session config: pushed by the bot on /session start ─────────────────
-	// Static and not cleared on destroy, so the config survives a world load. It
-	// lasts as long as the game process, and every push replaces it.
+	// ── Session config, pushed by the bot on /session start ─────────────
+	// Static and not cleared on destroy, so it survives a world load.
 	private static string _sessionBotUrl    = null;
 	private static string _sessionBotSecret = null;
 
@@ -27,17 +26,14 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 		_instance = this;
 	}
 
-	// The lag meter samples every frame: pure math, no allocations, no host check
-	// (local frame time is worth measuring wherever this component lives, and a
-	// client-side reading is exactly what catches client-only regressions).
+	// Measured on a client too, which is what catches client-only regressions.
 	private void Update()
 	{
 		PerfMeter.Sample(Time.unscaledDeltaTime);
 
 		while (_inbox.TryDequeue(out HttpListenerContext ctx))
 		{
-			// Read before the handler runs: it closes the response and disposes the
-			// context.
+			// Read before the handler runs: it closes the response and disposes ctx.
 			string perfPath = "/";
 			try { perfPath = ctx.Request.Url.AbsolutePath; } catch { }
 			var perfSw = System.Diagnostics.Stopwatch.StartNew();
@@ -45,7 +41,6 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 			try { HandleRequest(ctx); }
 			catch (Exception ex) { Main.ModEntry.Logger.Error("[GRDNConnect] Unhandled: " + ex.Message); }
 
-			// The handler runs inline here, so this is the time the frame paid for it.
 			try { PerfMeter.RecordRequest(perfPath, perfSw.ElapsedMilliseconds); } catch { }
 		}
 	}
@@ -64,8 +59,7 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 #if COMMS_RADIO_API
 		RadioIntegration.TryInit(this);
 
-		// Verify the Steam identity on startup. The result is logged, to confirm
-		// radio pushes will carry a Steam ID without needing to trigger a swap first.
+		// Logged on startup, to confirm radio pushes will carry a Steam ID.
 		var (steamId, steamName) = RadioIntegration.GetLocalSteamInfo();
 		if (steamId > 0)
 			Main.ModEntry.Logger.Log($"[GRDNConnect] Steam identity OK: id={steamId} name={steamName}");
@@ -74,9 +68,8 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	/// <summary>
-	/// Stops the HTTP listener immediately (synchronous). Safe to call multiple times.
-	/// Called from Main.Unload() BEFORE Object.Destroy() so the port is free when
-	/// Load() runs in the same frame and creates a fresh instance.
+	/// Synchronous, and safe to call repeatedly. Main.Unload calls it before
+	/// Object.Destroy so the port is free if Load runs in the same frame.
 	/// </summary>
 	internal void StopListener()
 	{
@@ -95,10 +88,8 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 		catch { }
 	}
 
-	/// <summary>
-	/// Starts (or restarts) the HTTP listener on the given port.
-	/// No-op if the listener is already running on that port.
-	/// </summary>
+	/// <summary>Starts or restarts the listener. No-op when already on that
+	/// port.</summary>
 	private void StartListener(int port)
 	{
 		if (port == _activePort && _listener?.IsListening == true) return;
@@ -135,9 +126,8 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	/// <summary>
-	/// Called from Settings.OnChange(). Applies the port change and the live
-	/// radio channel list.
-	/// Restarts the listener only if the port actually changed and is valid.
+	/// From Settings.OnChange. Restarts the listener only when the port actually
+	/// changed and is valid, and pushes the live radio channel list.
 	/// </summary>
 	internal static void ApplySettingsChange()
 	{
@@ -152,8 +142,7 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 #endif
 	}
 
-	// The session role lives in ConnectMpChannel, which is the only file allowed to
-	// name MPAPI types, and is kept current by the MPAPI session events.
+	// ConnectMpChannel is the only file allowed to name MPAPI types.
 	internal static bool IsHostOrSingleplayer() => ConnectMpChannel.IsHostOrSingleplayer();
 
 	private void OnDestroy()
@@ -201,8 +190,7 @@ public partial class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	// Port 7230 is open on every interface, so a LAN scan could otherwise drive
-	// one log write per request. Throttled on the same quiet period as the
-	// session-config refusals.
+	// one log write per request.
 	private static DateTime _lastRemoteRefusalLog = DateTime.MinValue;
 
 	private static void LogRefusedRemoteRequest()
