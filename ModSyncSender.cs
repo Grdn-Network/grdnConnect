@@ -1,21 +1,14 @@
 // ModSyncSender.cs
 // BETA. Scans the host's installed UMM mods, classifies each with DVMP's
-// ModCompatibilityManager (via reflection, so there is no compile-time
-// dependency on dv-multiplayer, matching GRDNConnectBehaviour), and POSTs the
-// list to the bot's /mod-sync endpoint. Host-only, triggered explicitly from
-// the mod's UMM settings button, never automatic.
+// ModCompatibilityManager, and POSTs the list to the bot's /mod-sync. Host only,
+// and only from the UMM settings button. The bot gates the endpoint behind
+// MOD_SYNC_BETA, so it is a no-op there until that is enabled.
 //
-// The bot gates the endpoint behind MOD_SYNC_BETA, so this is a no-op on the
-// bot side until the beta is enabled there.
-//
-// Category mapping (DVMP MultiplayerCompatibility -> bot section):
+// DVMP MultiplayerCompatibility to bot section:
 //   All / Undefined / (no info) -> required
 //   Client                      -> optional
 //   Host                        -> host
 //   Incompatible                -> skipped
-//
-// A mod that a required mod depends on is then promoted to required, whatever
-// DVMP calls it. See PromoteRequirements.
 
 using System;
 using System.Collections;
@@ -32,8 +25,8 @@ public class ModSyncSender : MonoBehaviour
 {
     internal static ModSyncSender Instance;
 
-    // UnityWebRequest waits indefinitely by default, so a connection that opens
-    // and then stalls would leave this coroutine running for the session.
+    // UnityWebRequest waits indefinitely by default, so a stalled connection would
+    // keep this coroutine alive for the session.
     private const int RequestTimeoutSeconds = 15;
 
     // ReadReleases runs on the main thread, so a large body would cost a frame.
@@ -68,10 +61,9 @@ public class ModSyncSender : MonoBehaviour
             }
             if (_mgrType == null) return; // DVMP not loaded / not found
 
-            // Instance is declared on DV.Utils.SingletonBehaviour<T>, not on
-            // ModCompatibilityManager. GetProperty does not return a base type's
-            // static members without FlattenHierarchy, so without it this is null
-            // and every mod falls back to required.
+            // Instance is declared on DV.Utils.SingletonBehaviour<T>. GetProperty skips a
+            // base type's static members without FlattenHierarchy, and without it this is
+            // null and every mod falls back to required.
             _instanceProp = _mgrType.GetProperty("Instance",
                 BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy);
             _tryGetCompat = _mgrType.GetMethod("TryGetCompatibility",
@@ -83,9 +75,9 @@ public class ModSyncSender : MonoBehaviour
         }
     }
 
-    // Returns "required" | "optional" | "host", or null to skip (Incompatible).
-    // Falls back to "required" whenever classification isn't available, which is
-    // DVMP's own safe default (an undefined/unknown mod is treated as required).
+    // Returns "required", "optional" or "host", or null to skip an Incompatible
+    // mod. Falls back to "required" when classification is unavailable, which is
+    // DVMP's own safe default.
     private static string CategoryFor(string modId)
     {
         try
@@ -269,14 +261,13 @@ public class ModSyncSender : MonoBehaviour
     }
 
     // A mod that a required mod depends on is itself required, whatever DVMP calls
-    // it. UMM will not load a mod whose requirement is missing, so a player who
-    // skips the dependency loses the mod that needed it, and dv-mp then refuses
-    // the join over that mod. The live case is CommsRadioAPI, which dv-mp
-    // hardcodes as Client while GRDNConnect lists it under Requirements.
+    // it: UMM will not load a mod whose requirement is missing, so a player who
+    // skips the dependency loses the mod that needed it and dv-mp then refuses the
+    // join. The live case is CommsRadioAPI, which dv-mp hardcodes as Client while
+    // GRDNConnect lists it under Requirements.
     //
-    // Repeats to a fixpoint because requirements chain. Every pass that changes
-    // anything promotes at least one mod, and promotion is one way, so the loop
-    // ends after at most one pass per mod.
+    // Repeats to a fixpoint because requirements chain. Promotion is one way, so
+    // the loop ends after at most one pass per mod.
     private static void PromoteRequirements(
         List<UnityModManager.ModEntry> included,
         Dictionary<string, string> category)
@@ -330,17 +321,13 @@ public class ModSyncSender : MonoBehaviour
         public volatile bool Parsed;
     }
 
-    // A mod's manifest is preferred over its HomePage, because the manifest names
-    // the zip for the exact installed version while a project page does not pin a
-    // version at all. The preset is matched on version, so a page link can send a
-    // player to the wrong build. HomePage is the fallback, then no link.
+    // A mod's manifest beats its HomePage, because the manifest names the zip for
+    // the exact installed version and a project page pins none. The preset is
+    // matched on version, so a page link can send a player to the wrong build.
     //
     // A manifest may be hosted anywhere, so nothing in it is trusted except a
-    // DownloadUrl that still passes TrustedUrl. A manifest that is slow, missing,
-    // oversized or unreadable costs that mod its manifest link and nothing else.
-    //
-    // The host fetches these, never the bot, so the bot follows no URL a host
-    // supplied.
+    // DownloadUrl that still passes TrustedUrl. The host fetches these, never the
+    // bot, so the bot follows no URL a host supplied.
     private IEnumerator ResolveLinks(
         List<UnityModManager.ModEntry> included,
         Dictionary<string, string> links)
@@ -437,9 +424,8 @@ public class ModSyncSender : MonoBehaviour
         }
     }
 
-    // One frame per poll, which is why the requests are started together rather
-    // than awaited one at a time. Each request carries its own timeout, so this
-    // loop needs no deadline of its own.
+    // One frame per poll, which is why the requests are started together. Each
+    // carries its own timeout, so this loop needs no deadline.
     private static IEnumerator WaitForRequests(List<LinkJob> jobs)
     {
         while (true)
@@ -460,14 +446,12 @@ public class ModSyncSender : MonoBehaviour
         }
     }
 
-    // Unlike the requests, nothing bounds a pool thread, so a worker that died
-    // without setting its flag would hang the scan. Past the deadline the jobs
-    // still waiting count as no link and the scan goes on.
+    // Nothing bounds a pool thread, so a worker that died without setting its flag
+    // would hang the scan. Past the deadline the jobs still waiting count as no
+    // link.
     //
-    // A worker that finishes late then writes to a job nobody is waiting on any
-    // more. That is safe: the writes are single reference assignments, so the
-    // main thread reads either the old value or the new one, and a late link is
-    // still filtered by TrustedUrl.
+    // A late worker then writes to a job nobody is waiting on. The writes are
+    // single reference assignments and a late link is still filtered by TrustedUrl.
     private static IEnumerator WaitForParses(List<LinkJob> jobs)
     {
         float deadline = Time.realtimeSinceStartup + ParseWaitSeconds;
@@ -557,14 +541,10 @@ public class ModSyncSender : MonoBehaviour
     // Reader for the one manifest shape UMM repositories use:
     //   { "Releases": [ { "Id": .., "Version": .., "DownloadUrl": .. }, ... ] }
     //
-    // UnityEngine.JsonUtility is forwarded from a Unity module this project does
-    // not reference, so the fields are read here instead. Deliberately not a
-    // general JSON parser: it returns the string fields of each object in the
-    // Releases array and is used for nothing else.
-    //
-    // Strings are read with escapes honoured, so a brace or a bracket inside a
-    // value cannot end an object early, and a non-string value is skipped rather
-    // than mistaken for the next key.
+    // UnityEngine.JsonUtility is forwarded from a module this project does not
+    // reference. Deliberately not a general JSON parser. Escapes are honoured, so a
+    // brace inside a value cannot end an object early, and a non-string value is
+    // skipped rather than mistaken for the next key.
     private static List<Dictionary<string, string>> ReadReleases(string text)
     {
         var releases = new List<Dictionary<string, string>>();
@@ -632,7 +612,7 @@ public class ModSyncSender : MonoBehaviour
     }
 
     // True when the nearest non-space character before this quote is a colon, so
-    // the string about to be read is a value rather than a key.
+    // what follows is a value rather than a key.
     private static bool PrecededByColon(string text, int quote)
     {
         for (int j = quote - 1; j >= 0; j--)
@@ -644,8 +624,7 @@ public class ModSyncSender : MonoBehaviour
         return false;
     }
 
-    // Reads a JSON string that starts at the opening quote and leaves the index on
-    // the closing quote.
+    // Starts at the opening quote and leaves the index on the closing quote.
     private static string ReadJsonString(string text, ref int i)
     {
         var sb = new StringBuilder();

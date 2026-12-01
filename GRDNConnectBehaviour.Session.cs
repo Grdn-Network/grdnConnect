@@ -1,0 +1,117 @@
+﻿// Session config: what the bot pushes to the host, what the host passes to its
+// clients, and the client side of a relayed bot call.
+
+using System.Collections;
+using UnityEngine;
+
+public partial class GRDNConnectBehaviour
+{
+	/// <summary>
+	/// Host side: what to hand a client that asks for session config. Reads the raw
+	/// session/settings values, never ActiveBotUrl, because that falls back to the
+	/// public default and would hand clients a URL with no matching secret.
+	/// </summary>
+	internal static (bool sessionActive, string channelsJson) GetSessionConfigForClients() =>
+		(HostHasBotConfig,
+		 RadioIntegration.SessionChannelsJson ?? HostConfig.RadioChannelsJson ?? "[]");
+
+	/// <summary>
+	/// True once this host can reach the bot, which is what an open ops session
+	/// means to a client. A client is told this rather than given the URL and token.
+	/// </summary>
+	private static bool HostHasBotConfig =>
+		!string.IsNullOrEmpty(_sessionBotUrl ?? HostConfig.BotUrl)
+		&& !string.IsNullOrEmpty(_sessionBotSecret ?? HostConfig.BotSecret);
+
+	/// <summary>
+	/// Client side: an empty botUrl means the host has no ops session yet, so the
+	/// stored config is kept and the retry loop asks again.
+	/// </summary>
+	internal static void ApplySessionConfigFromHost(bool sessionActive, string channelsJson)
+	{
+		if (!sessionActive)
+		{
+			Main.LogVerbose("[GRDNConnect] Host has no ops session yet, will ask again.");
+			return;
+		}
+
+		_clientSessionActive = true;
+
+		// Channels ride along, so a client needs no bot access to fill its dial.
+		RadioIntegration.ApplyChannelsJson(channelsJson);
+
+		Main.ModEntry.Logger.Log("[GRDNConnect] Client session config received.");
+	}
+
+	/// <summary>Client side: set once the host reports an open session.</summary>
+	private static bool _clientSessionActive;
+
+	/// <summary>
+	/// Called when a client session starts or stops, so reconnecting to a different
+	/// host does not inherit "already configured" or "refused on version".
+	/// </summary>
+	internal static void ResetClientSessionState() => _clientSessionActive = false;
+
+	/// <summary>
+	/// Host side: run a bot call a client asked for and send the answer back. The
+	/// route was checked against BotCall's allowlist before this is reached.
+	/// </summary>
+	/// <remarks>
+	/// The player is passed as object: this file compiles without MultiplayerAPI.dll,
+	/// so only ConnectMpChannel may name those types.
+	/// </remarks>
+	internal static void RelayBotCallForClient(
+		object sender, string senderName, byte requestId, string route, string bodyJson)
+	{
+		if (_instance == null)
+		{
+			ConnectMpChannel.SendRelayResult(sender, requestId, false, "", "host mod not running");
+			return;
+		}
+
+		_instance.StartCoroutine(RelayBotCall(sender, senderName, requestId, route, bodyJson));
+	}
+
+	private static IEnumerator RelayBotCall(
+		object sender, string senderName, byte requestId, string route, string bodyJson)
+	{
+		var result = new BotCallResult();
+		yield return BotCall.PostDirect(route, bodyJson, result);
+
+		// senderName is the player dv-mp authenticated, logged with the request.
+		Main.LogVerbose(
+			$"[GRDNConnect] relayed {route} for {senderName}: " +
+			(result.Ok ? "ok" : $"failed ({result.Error})"));
+
+		ConnectMpChannel.SendRelayResult(
+			sender, requestId, result.Ok, result.ResponseJson, result.Error);
+	}
+
+	// ── Client config request loop ───────────────────────────────
+	// A safety net: the host broadcasts on /session start, so this only matters for
+	// a client that connected before the packet handler was registered.
+	private IEnumerator RequestClientConfigLoop()
+	{
+		// Let the multiplayer session settle before the first ask.
+		yield return new WaitForSeconds(8f);
+
+		for (int attempt = 0; attempt < 40; attempt++)
+		{
+			if (_clientSessionActive) yield break;
+
+			// Version refusal is terminal. Neither build changes mid-session, so
+			// asking again cannot help. The handler has already logged what to do.
+			if (ConnectMpChannel.ProtocolMismatch) yield break;
+
+			// Hosting or singleplayer: the bot pushes straight to this instance.
+			if (IsHostOrSingleplayer()) yield break;
+
+			ConnectMpChannel.RequestSessionConfig();
+			yield return new WaitForSeconds(15f);
+		}
+
+		Main.ModEntry.Logger.Warning(
+			"[GRDNConnect] Never received session config from the host. " +
+			"Is GRDNConnect installed and an ops session started there?");
+	}
+}

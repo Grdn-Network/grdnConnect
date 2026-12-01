@@ -13,7 +13,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -55,7 +54,7 @@ public class StatsTracker : MonoBehaviour
 
             foreach (var loco in GRDNConnectBehaviour.AllLocos())
             {
-                string train = ExtractNumber(loco.ID);
+                string train = TrainId.TrailingDigits(loco.ID);
                 if (string.IsNullOrEmpty(train)) continue;
 
                 float speedMs = Mathf.Abs(loco.GetForwardSpeed()); // m/s
@@ -135,13 +134,6 @@ public class StatsTracker : MonoBehaviour
     }
 
     // ── Utility ───────────────────────────────────────────────────────────
-
-    private static string ExtractNumber(string id)
-    {
-        if (string.IsNullOrEmpty(id)) return null;
-        var m = Regex.Match(id, @"(\d+)$");
-        return m.Success ? m.Groups[1].Value : null;
-    }
 
     private static string Esc(string s) =>
         s?.Replace("\\", "\\\\").Replace("\"", "\\\"") ?? "";
