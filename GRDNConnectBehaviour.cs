@@ -1157,6 +1157,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	{
 		public FieldInfo DestinationTrack;
 		public FieldInfo CargoType;
+		public FieldInfo TransportedCargoPerCar;
 		public FieldInfo Tasks;
 	}
 
@@ -1171,9 +1172,10 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
 		m = new TaskMembers
 		{
-			DestinationTrack = t.GetField("destinationTrack", bf),
-			CargoType        = t.GetField("cargoType", bf),
-			Tasks            = t.GetField("tasks", bf),
+			DestinationTrack       = t.GetField("destinationTrack", bf),
+			CargoType              = t.GetField("cargoType", bf),
+			TransportedCargoPerCar = t.GetField("transportedCargoPerCar", bf),
+			Tasks                  = t.GetField("tasks", bf),
 		};
 		_taskMembers[t] = m;
 		return m;
@@ -1235,6 +1237,14 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 			string named = CargoName(m.CargoType?.GetValue(task));
 			if (named != null) return named;
+
+			// A haul task carries one CargoType per car rather than a single value.
+			if (m.TransportedCargoPerCar?.GetValue(task) is IEnumerable perCar)
+				foreach (object carried in perCar)
+				{
+					string hauled = CargoName(carried);
+					if (hauled != null) return hauled;
+				}
 
 			if (m.Tasks?.GetValue(task) is IEnumerable nested)
 			{
