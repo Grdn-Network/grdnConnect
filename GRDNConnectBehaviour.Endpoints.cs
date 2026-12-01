@@ -16,15 +16,6 @@ public partial class GRDNConnectBehaviour
 		string text = ctx.Request.Url.AbsolutePath.ToLower();
 		try
 		{
-			// The prefix accepts any Host so the tunnel can reach it, which leaves this
-			// check as the only thing keeping the listener local. It runs before
-			// routing, so it covers every route.
-			if (!IsLocalRequest(ctx.Request.RemoteEndPoint))
-			{
-				LogRefusedRemoteRequest();
-				SendJson(ctx.Response, 403, "");
-				return;
-			}
 
 			// Checked per request, so the role is current rather than fixed at startup.
 			if (!IsHostOrSingleplayer())
