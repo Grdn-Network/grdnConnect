@@ -10,13 +10,8 @@
 //      3 minute window. Managed allocation is what turns a cheap timer into a
 //      stutter, so it is tracked separately from raw frame time.
 //   3. Main-thread HTTP handler time per route, for the listener on port 7230.
-//      HandleRequest runs inside the ListenLoop coroutine, so every millisecond
-//      it spends is a millisecond the frame paid for.
-//
-// Also counts listener spin frames: ListenLoop parks on `yield return null`
-// while waiting for a connection, so it resumes once per frame whether or not
-// any request is in flight. That count makes the idle cost visible instead of
-// leaving it as an assumption.
+//      HandleRequest runs inline in Update, so every millisecond it spends is
+//      a millisecond the frame paid for.
 //
 // Read it with `connect.lag` in the in-game console, or `connect.lag watch` for
 // a line every 10 seconds that can be correlated with what is happening around
@@ -40,17 +35,15 @@ internal static class PerfMeter
 	private static int _head;
 	private static int _filled;
 
-	// ── Per-second ring: GC count, heap, hitches, spins, three minutes deep ─
+	// ── Per-second ring: GC count, heap and hitches, three minutes deep ─
 	private const int SecN = 180;
 	private static readonly int[]   _gc      = new int[SecN];
 	private static readonly float[] _heapMb  = new float[SecN];
 	private static readonly int[]   _hitches = new int[SecN];
-	private static readonly int[]   _spins   = new int[SecN];
 	private static int   _secHead;
 	private static int   _secFilled;
 	private static float _secAccum;
 	private static int   _hitchAccum;
-	private static int   _spinAccum;
 
 	// ── HTTP handler time by route, cumulative for the session ────────────────
 	private static readonly Dictionary<string, long> _reqMs =
@@ -81,9 +74,7 @@ internal static class PerfMeter
 			_gc[_secHead]      = GC.CollectionCount(0);
 			_heapMb[_secHead]  = GC.GetTotalMemory(false) / (1024f * 1024f);
 			_hitches[_secHead] = _hitchAccum;
-			_spins[_secHead]   = _spinAccum;
 			_hitchAccum = 0;
-			_spinAccum  = 0;
 			_secHead = (_secHead + 1) % SecN;
 			if (_secFilled < SecN) _secFilled++;
 
@@ -103,7 +94,6 @@ internal static class PerfMeter
 	/// One frame where ListenLoop resumed only to find no connection waiting.
 	/// A plain increment so the measurement cannot distort what it measures.
 	/// </summary>
-	internal static void NoteListenerSpin() => _spinAccum++;
 
 	/// <summary>
 	/// Main-thread HTTP handler time, keyed by route. GRDNConnect's routes are flat
@@ -161,7 +151,6 @@ internal static class PerfMeter
 	}
 
 	internal static int Hitches60() => SumRing(_hitches, 60);
-	internal static int Spins60()   => SumRing(_spins, 60);
 
 	internal static float HeapMb() =>
 		_secFilled == 0 ? 0f : _heapMb[(_secHead - 1 + SecN) % SecN];
@@ -188,7 +177,7 @@ internal static class PerfMeter
 		var (p50, p95, max) = FramePercentiles();
 		return $"frame p50 {p50:0.0}ms p95 {p95:0.0}ms max {max:0.0}ms; " +
 		       $"{Hitches60()} hitch(es)/60s; {Gc60()} GC/60s; heap {HeapMb():0}MB; " +
-		       $"{LiveCars()} live car(s); listener spin {Spins60()} frame(s)/60s";
+		       $"{LiveCars()} live car(s)";
 	}
 
 	internal static string FullReport()

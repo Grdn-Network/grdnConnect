@@ -14,6 +14,11 @@ using UnityEngine.Networking;
 public class GRDNConnectBehaviour : MonoBehaviour
 {
 	private HttpListener _listener;
+
+	// Requests land here from a pool thread and are served in Update, because
+	// HandleRequest touches the game and may only run on the main thread.
+	private readonly System.Collections.Concurrent.ConcurrentQueue<HttpListenerContext> _inbox =
+		new System.Collections.Concurrent.ConcurrentQueue<HttpListenerContext>();
 	private static GRDNConnectBehaviour _instance;
 	private static int _activePort = -1;   // port the listener is currently bound to
 
@@ -195,7 +200,25 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	// The lag meter samples every frame: pure math, no allocations, no host check
 	// (local frame time is worth measuring wherever this component lives, and a
 	// client-side reading is exactly what catches client-only regressions).
-	private void Update() => PerfMeter.Sample(Time.unscaledDeltaTime);
+	private void Update()
+	{
+		PerfMeter.Sample(Time.unscaledDeltaTime);
+
+		while (_inbox.TryDequeue(out HttpListenerContext ctx))
+		{
+			// Read before the handler runs: it closes the response and disposes the
+			// context.
+			string perfPath = "/";
+			try { perfPath = ctx.Request.Url.AbsolutePath; } catch { }
+			var perfSw = System.Diagnostics.Stopwatch.StartNew();
+
+			try { HandleRequest(ctx); }
+			catch (Exception ex) { Main.ModEntry.Logger.Error("[GRDNConnect] Unhandled: " + ex.Message); }
+
+			// The handler runs inline here, so this is the time the frame paid for it.
+			try { PerfMeter.RecordRequest(perfPath, perfSw.ElapsedMilliseconds); } catch { }
+		}
+	}
 
 	private void Start()
 	{
@@ -235,6 +258,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				_listener.Close();
 				_listener = null;
 				_activePort = -1;
+
+				while (_inbox.TryDequeue(out _)) { }
 			}
 		}
 		catch { }
@@ -269,7 +294,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			_activePort = port;
 			Main.ModEntry.Logger.Log(
 				$"[GRDNConnect] Listening on port {port}; only requests from this PC are answered.");
-			((MonoBehaviour)this).StartCoroutine(ListenLoop());
+			BeginAccept();
 		}
 		catch (Exception ex)
 		{
@@ -326,42 +351,28 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		StopListener();
 	}
 
-	private IEnumerator ListenLoop()
+	// Asks for the next request. BeginGetContext completes on a pool thread, so an
+	// idle listener costs the frame nothing.
+	private void BeginAccept()
 	{
-		while (_listener.IsListening)
-		{
-			IAsyncResult async = _listener.BeginGetContext(null, null);
-			while (!async.IsCompleted)
-			{
-				// This coroutine resumes once per frame purely to re-check a flag,
-				// so the idle listener still costs a frame slice. Counted rather
-				// than assumed: see "listener spin" in connect.lag.
-				PerfMeter.NoteListenerSpin();
-				yield return null;
-			}
-			HttpListenerContext ctx;
-			try
-			{
-				ctx = _listener.EndGetContext(async);
-			}
-			catch
-			{
-				break;
-			}
+		HttpListener listener = _listener;
+		if (listener == null || !listener.IsListening) return;
 
-			// Path is read before the handler runs, because the handler closes the
-			// response and disposes the context.
-			string perfPath = "/";
-			try { perfPath = ctx.Request.Url.AbsolutePath; } catch { }
-			var perfSw = System.Diagnostics.Stopwatch.StartNew();
+		try { listener.BeginGetContext(OnContext, listener); }
+		catch { }
+	}
 
-			try { HandleRequest(ctx); }
-			catch (Exception ex) { Main.ModEntry.Logger.Error("[GRDNConnect] Unhandled: " + ex.Message); }
+	// Pool thread. Queues the request for Update and asks for the next one, so a
+	// second request is accepted while the first waits for a frame. Nothing here
+	// may touch the game.
+	private void OnContext(IAsyncResult async)
+	{
+		var listener = (HttpListener)async.AsyncState;
 
-			// HandleRequest runs inline on the main thread, so this is exactly the
-			// time the game frame paid to serve this request.
-			try { PerfMeter.RecordRequest(perfPath, perfSw.ElapsedMilliseconds); } catch { }
-		}
+		try { _inbox.Enqueue(listener.EndGetContext(async)); }
+		catch { return; }
+
+		BeginAccept();
 	}
 
 	private void HandleRequest(HttpListenerContext ctx)
