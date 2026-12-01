@@ -215,7 +215,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		// radio pushes will carry a Steam ID without needing to trigger a swap first.
 		var (steamId, steamName) = RadioIntegration.GetLocalSteamInfo();
 		if (steamId > 0)
-			Main.ModEntry.Logger.Log($"[GRDNConnect] Steam identity OK — id={steamId} name={steamName}");
+			Main.ModEntry.Logger.Log($"[GRDNConnect] Steam identity OK: id={steamId} name={steamName}");
 		// Warning already printed inside GetLocalSteamInfo() if steamId == 0.
 #endif
 	}
@@ -403,7 +403,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		}
 		catch
 		{
-			return true; // fail open — reflection error means assume singleplayer
+			return true; // fail open: a reflection error means assume singleplayer
 		}
 	}
 
@@ -553,7 +553,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 					if (settingsObj == null)
 					{
-						Main.ModEntry.Logger.Warning("[GRDNConnect] Settings not found on any known type — check UMM log");
+						Main.ModEntry.Logger.Warning("[GRDNConnect] Settings not found on any known type. Check the UMM log");
 					}
 					else
 					{
@@ -785,7 +785,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	{
 		if (!sessionActive)
 		{
-			Main.LogVerbose("[GRDNConnect] Host has no ops session yet — will ask again.");
+			Main.LogVerbose("[GRDNConnect] Host has no ops session yet, will ask again.");
 			return;
 		}
 

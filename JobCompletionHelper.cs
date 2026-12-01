@@ -20,7 +20,7 @@ public static class JobCompletionHelper
 			if ((UnityEngine.Object)(object)instance == (UnityEngine.Object)null)
 			{
 				Debug.LogError((object)"[GRDNConnect] JobsManager.Instance is null.");
-				return (false, "JobsManager is not available — is the game in a loaded save?", 0f);
+				return (false, "JobsManager is not available. Is the game in a loaded save?", 0f);
 			}
 
 			foreach (Job currentJob in instance.currentJobs)
@@ -53,14 +53,14 @@ public static class JobCompletionHelper
 
 				string reason = ((int)val == 1
 					? "Cars are not yet spotted to the required destination track"
-					: $"Job validator returned state '{val}' — cars may not be in the correct position")
+					: $"Job validator returned state '{val}'. Cars may not be in the correct position")
 					+ DiagSuffix(currentJob);
 				Debug.LogWarning((object)$"[GRDNConnect] /complete {jobId} failed (state {val}): {reason}");
 				return (false, reason, 0f);
 			}
 
 			Debug.LogWarning((object)("[GRDNConnect] Job not found: " + jobId));
-			return (false, "Job not found — it may already be completed, expired, or the ID is wrong", 0f);
+			return (false, "Job not found. It may already be completed or expired, or the ID is wrong", 0f);
 		}
 		catch (Exception ex)
 		{
@@ -188,7 +188,7 @@ public static class JobCompletionHelper
 	private static string DiagSuffix(Job job)
 	{
 		string d = BuildCompletionDiagnostic(job);
-		return string.IsNullOrEmpty(d) ? "" : " — " + d;
+		return string.IsNullOrEmpty(d) ? "" : ": " + d;
 	}
 
 	private static void Pay(float wage, string jobId)
@@ -201,7 +201,7 @@ public static class JobCompletionHelper
 		}
 		else
 		{
-			Debug.LogWarning((object)"[GRDNConnect] Job completed but Inventory.Instance is null — player not paid.");
+			Debug.LogWarning((object)"[GRDNConnect] Job completed but Inventory.Instance is null, so the player was not paid.");
 		}
 	}
 

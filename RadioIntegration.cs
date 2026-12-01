@@ -96,7 +96,7 @@ public static class RadioIntegration
         var apiMod = UnityModManagerNet.UnityModManager.FindMod("CommsRadioAPI");
         if (apiMod == null || !apiMod.Active)
         {
-            Main.ModEntry.Logger.Log("[GRDNConnect] CommsRadioAPI not installed — radio integration disabled.");
+            Main.ModEntry.Logger.Log("[GRDNConnect] CommsRadioAPI not installed, so radio integration is disabled.");
             return;
         }
 
@@ -114,7 +114,7 @@ public static class RadioIntegration
             try
             {
                 CommsRadioMode.Create(new GRDNRadioState(channels, OnChannelSelected), Color.white, null);
-                Main.ModEntry.Logger.Log($"[GRDNConnect] GRDN RADIO registered — {channels.Count} channel(s) at load time.");
+                Main.ModEntry.Logger.Log($"[GRDNConnect] GRDN RADIO registered with {channels.Count} channel(s) at load time.");
             }
             catch (Exception ex)
             {
@@ -157,7 +157,7 @@ public static class RadioIntegration
         string trainNumber = GetPlayerTrainNumber();
         if (Main.Settings.RealisticRadio && string.IsNullOrEmpty(trainNumber))
         {
-            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped — not in a loco (RealisticRadio on).");
+            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped: not in a loco (RealisticRadio on).");
             yield break;
         }
 
@@ -168,7 +168,7 @@ public static class RadioIntegration
         // Need at least one identifier to route the push
         if (steamId == 0 && string.IsNullOrEmpty(trainNumber))
         {
-            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped — no Steam ID and no train number.");
+            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped: no Steam ID and no train number.");
             yield break;
         }
 
@@ -294,7 +294,7 @@ public static class RadioIntegration
             case "LocoDM3":           return "DM3";
             case "LocoS060":          return "S060";
             case "HandCar":           return "Handcar";
-            default:                  return null;  // unknown — locoType omitted from push
+            default:                  return null;  // unknown, so locoType is omitted from the push
         }
     }
 
@@ -442,7 +442,7 @@ public static class RadioIntegration
 
                 if (id == 0)
                     Main.ModEntry.Logger.Warning(
-                        "[GRDNConnect] GetLocalSteamInfo: Steamworks found but Steam ID is 0 — " +
+                        "[GRDNConnect] GetLocalSteamInfo: Steamworks found but Steam ID is 0: " +
                         "Steam may not be fully initialised yet. Radio push will require a train number.");
 
                 return (id, name);

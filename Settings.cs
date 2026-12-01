@@ -5,10 +5,10 @@ public class Settings : UnityModManager.ModSettings, IDrawable
     [Draw("Network Port (1024-65535)")]
     public int Port = 7230;
 
-    [Draw("Live Train Board — pull job/track data from game (disable for hardcore/manual ops)")]
+    [Draw("Live Train Board: pull job/track data from game (disable for hardcore/manual ops)")]
     public bool LiveTrainBoardEnabled = true;
 
-    [Draw("Relaxed Job Completion — /complete works at destination station, not just the exact track")]
+    [Draw("Relaxed Job Completion: /complete works at destination station, not just the exact track")]
     public bool RelaxedJobCompletion = true;
 
     // ── Radio / Discord VC integration ────────────────────────────────────────
@@ -22,7 +22,7 @@ public class Settings : UnityModManager.ModSettings, IDrawable
     // player sets. Only the settings below get changed mid-session, which is why
     // they stayed in the GUI where they apply live.
 
-    [Draw("Realistic Radio — require being in a loco to switch Discord voice channels (default: off)")]
+    [Draw("Realistic Radio: require being in a loco to switch Discord voice channels (default: off)")]
     public bool RealisticRadio = false;
 
     // ── Operations mode ───────────────────────────────────────────────────────
@@ -47,7 +47,7 @@ public class Settings : UnityModManager.ModSettings, IDrawable
 
     // ── Diagnostics / performance ─────────────────────────────────────────────
 
-    [Draw("Verbose Logging — extra per-job / per-request diagnostic logging. Leave OFF during ops to avoid log spam and main-thread disk I/O. Errors and warnings are always logged.")]
+    [Draw("Verbose Logging: extra per-job / per-request diagnostic logging. Leave OFF during ops to avoid log spam and main-thread disk I/O. Errors and warnings are always logged.")]
     public bool VerboseLogging = false;
 
     public override void Save(UnityModManager.ModEntry modEntry)

@@ -1,12 +1,12 @@
 // StatsTracker.cs
-// Polls active locomotives every 5 seconds, accumulates car-miles (speed × time × carCount),
-// and flushes the totals to the bot's POST /stats-push endpoint every 60 seconds.
+// Samples every locomotive's speed and pushes the distance each train has
+// covered to the bot's /stats-push.
 //
-// Miles metric: each train accumulates (speed in m/s) × (poll interval) converted to miles.
-// Tracks how far the locomotive itself travelled — not weighted by consist size.
+// The distance is the locomotive's own, in kilometres, and is not weighted by
+// consist size. The JSON field is named carMiles because that is the wire
+// format the bot reads.
 //
-// Only runs on the session host (IsHostOrSingleplayer guard). Clients never push stats —
-// the host sees the full world and is authoritative.
+// Host only: a client cannot see the whole world, so it has nothing to report.
 
 using System;
 using System.Collections;
@@ -20,22 +20,18 @@ using UnityEngine.Networking;
 public class StatsTracker : MonoBehaviour
 {
     // ── Timing ────────────────────────────────────────────────────────────────
-    // Car-miles is an accumulating integral (speed × Δt), so a coarser sample
-    // interval barely changes the total. The poll reads the game's live loco
-    // registry rather than scanning the scene, so the cost per sample is now
-    // just the arithmetic. 15 s is plenty for distance tracking.
+    // Distance is an integral of speed over time, so a coarse sample interval
+    // barely changes the total.
     private const float POLL_SEC  = 15f;   // speed-sample interval
     private const float FLUSH_SEC = 60f;   // push-to-bot interval
 
-    // Metres per mile — used to convert accumulated metres to miles
     private const float M_PER_KM  = 1000f;
 
-    // Minimum speed to register movement (filters out physics drift when "stopped")
+    // Filters physics drift while the loco is standing still.
     private const float MIN_SPEED_MS = 0.5f;   // ~1.8 km/h
 
     // ── State ─────────────────────────────────────────────────────────────────
-    // Keyed by train number (digits extracted from loco.ID).
-    // Values are car-miles accumulated since the last flush.
+    // Keyed by train number, holding kilometres since the last flush.
     private readonly Dictionary<string, float> _accumulated = new Dictionary<string, float>();
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -46,9 +42,7 @@ public class StatsTracker : MonoBehaviour
         StartCoroutine(FlushLoop());
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // POLL — sample every loco's speed + consist size every POLL_SEC seconds
-    // ═════════════════════════════════════════════════════════════════════════
+    // ── POLL: every loco's speed, once per POLL_SEC. ──────────────────────
 
     private IEnumerator PollLoop()
     {
@@ -56,7 +50,7 @@ public class StatsTracker : MonoBehaviour
         {
             yield return new WaitForSeconds(POLL_SEC);
 
-            // Clients never own the stats — only the host can see all locos
+            // Only the host sees every loco.
             if (!GRDNConnectBehaviour.IsHostOrSingleplayer()) continue;
 
             foreach (var loco in GRDNConnectBehaviour.AllLocos())
@@ -69,7 +63,7 @@ public class StatsTracker : MonoBehaviour
                 // Ignore physics drift when the loco is effectively stationary
                 if (speedMs < MIN_SPEED_MS) continue;
 
-                // Δmiles = speed(m/s) × Δt(s) / m_per_mile  (loco distance only, no consist weighting)
+                // Kilometres covered this sample, by the loco itself.
                 float delta = speedMs * POLL_SEC / M_PER_KM;
 
                 if (!_accumulated.TryGetValue(train, out float prev)) prev = 0f;
@@ -78,9 +72,7 @@ public class StatsTracker : MonoBehaviour
         }
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // FLUSH — push accumulated totals every FLUSH_SEC seconds
-    // ═════════════════════════════════════════════════════════════════════════
+    // ── FLUSH: push the accumulated totals, once per FLUSH_SEC. ───────────
 
     private IEnumerator FlushLoop()
     {
@@ -103,16 +95,14 @@ public class StatsTracker : MonoBehaviour
         }
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // HTTP push
-    // ═════════════════════════════════════════════════════════════════════════
+    // ── HTTP push ─────────────────────────────────────────────────────────
 
     private IEnumerator PushStats(string pushUrl, Dictionary<string, float> entries)
     {
         string secret = GRDNConnectBehaviour.ActiveBotSecret ?? "";
         string url    = pushUrl + "/stats-push";
 
-        // Hand-build JSON — no external serializer dependency
+        // Hand-built JSON: no serializer is referenced.
         var sb = new StringBuilder();
         sb.Append("{\"entries\":[");
         bool first = true;
@@ -120,8 +110,8 @@ public class StatsTracker : MonoBehaviour
         {
             if (!first) sb.Append(",");
             first = false;
-            string miles = kv.Value.ToString("F4", CultureInfo.InvariantCulture);
-            sb.Append($"{{\"trainNumber\":\"{Esc(kv.Key)}\",\"carMiles\":{miles}}}");
+            string km = kv.Value.ToString("F4", CultureInfo.InvariantCulture);
+            sb.Append($"{{\"trainNumber\":\"{Esc(kv.Key)}\",\"carMiles\":{km}}}");
         }
         sb.Append("]}");
 
@@ -140,13 +130,11 @@ public class StatsTracker : MonoBehaviour
             if (req.error != null)
                 Main.ModEntry.Logger.Warning($"[StatsTracker] Push failed: {req.error}");
             else
-                Main.LogVerbose($"[StatsTracker] Pushed miles for {entries.Count} train(s)");
+                Main.LogVerbose($"[StatsTracker] Pushed distance for {entries.Count} train(s)");
         }
     }
 
-    // ═════════════════════════════════════════════════════════════════════════
-    // Utility
-    // ═════════════════════════════════════════════════════════════════════════
+    // ── Utility ───────────────────────────────────────────────────────────
 
     private static string ExtractNumber(string id)
     {

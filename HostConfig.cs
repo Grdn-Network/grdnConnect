@@ -59,7 +59,7 @@ internal static class HostConfig
 			Parse(File.ReadAllLines(path));
 
 			Main.ModEntry.Logger.Log(
-				$"[GRDNConnect] connect.cfg loaded — " +
+				$"[GRDNConnect] connect.cfg loaded: " +
 				$"url={(string.IsNullOrEmpty(BotUrl) ? "(unset)" : BotUrl)}, " +
 				$"secret={(string.IsNullOrEmpty(BotSecret) ? "(unset)" : "set")}, " +
 				$"{ChannelCount} channel(s).");

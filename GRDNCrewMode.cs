@@ -151,7 +151,7 @@ public class GRDNCrewState : AStateBehaviour
 
                 string fromTrain = _lastRegisteredTrain ?? _trainNumber;
                 _crewResult = Disp.Idle; // clear previous result before firing
-                ClearHighlightBox();      // entering Pending — hide the box
+                ClearHighlightBox();      // entering Pending, so hide the box
                 _host.StartCoroutine(PostCrewAssign(fromTrain, _trainNumber, _locoType));
                 return new GRDNCrewState(_host, (_trainNumber, _locoType), Disp.Pending);
 
