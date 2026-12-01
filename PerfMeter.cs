@@ -33,14 +33,14 @@ using UnityEngine;
 
 internal static class PerfMeter
 {
-	// ── Frame ring — raw unscaled delta times, main thread only ───────────────
+	// ── Frame ring: raw unscaled delta times, main thread only ───────────────
 	private const int FrameN = 2048;
 	private static readonly float[] _frames  = new float[FrameN];
 	private static readonly float[] _sortBuf = new float[FrameN];
 	private static int _head;
 	private static int _filled;
 
-	// ── Per-second ring — GC count, heap, hitches, spins. 3 minutes of history ─
+	// ── Per-second ring: GC count, heap, hitches, spins, three minutes deep ─
 	private const int SecN = 180;
 	private static readonly int[]   _gc      = new int[SecN];
 	private static readonly float[] _heapMb  = new float[SecN];
@@ -168,11 +168,6 @@ internal static class PerfMeter
 
 	/// <summary>
 	/// Spawned car count, read straight off CarSpawner's live registry.
-	/// This used to reflect into TrainCarRegistry and always reported 0: `Instance`
-	/// is declared on the base SingletonBehaviour&lt;T&gt;, and GetProperty with
-	/// Static but no FlattenHierarchy does not return base-class static members, so
-	/// the lookup silently returned null. CarSpawner is already a compile-time
-	/// reference here, so there is no reason to reflect for this at all.
 	/// </summary>
 	internal static int LiveCars()
 	{

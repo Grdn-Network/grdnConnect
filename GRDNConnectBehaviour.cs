@@ -17,7 +17,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	private static GRDNConnectBehaviour _instance;
 	private static int _activePort = -1;   // port the listener is currently bound to
 
-	// ── Session config — pushed by the bot on /session start ─────────────────
+	// ── Session config: pushed by the bot on /session start ─────────────────
 	// Static and not cleared on destroy, so the config survives a world load. It
 	// lasts as long as the game process, and every push replaces it.
 	private static string _sessionBotUrl    = null;
@@ -206,16 +206,16 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		ConnectMpChannel.TryInit();
 		StartCoroutine(RequestClientConfigLoop());
 
-		// Optional CommsRadioAPI integration — compiled and run only when
+		// Optional CommsRadioAPI integration, compiled and run only when
 		// CommsRadioAPI.dll is present in lib/ at build time.
 #if COMMS_RADIO_API
 		RadioIntegration.TryInit(this);
 
-		// Verify Steam identity on startup — result is logged so you can confirm
+		// Verify the Steam identity on startup. The result is logged, to confirm
 		// radio pushes will carry a Steam ID without needing to trigger a swap first.
 		var (steamId, steamName) = RadioIntegration.GetLocalSteamInfo();
 		if (steamId > 0)
-			Main.ModEntry.Logger.Log($"[GRDNConnect] Steam identity OK — id={steamId} name={steamName}");
+			Main.ModEntry.Logger.Log($"[GRDNConnect] Steam identity OK: id={steamId} name={steamName}");
 		// Warning already printed inside GetLocalSteamInfo() if steamId == 0.
 #endif
 	}
@@ -280,7 +280,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	/// <summary>
-	/// Called from Settings.OnChange() — applies port change and live radio channel list.
+	/// Called from Settings.OnChange(). Applies the port change and the live
+	/// radio channel list.
 	/// Restarts the listener only if the port actually changed and is valid.
 	/// </summary>
 	internal static void ApplySettingsChange()
@@ -318,7 +319,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	// Cached MultiplayerAPI type. The assembly walk + GetExportedTypes() below is the
 	// expensive part, and IsHostOrSingleplayer() runs per HTTP request and per StatsTracker
 	// poll. The type never changes once loaded, so resolve it once. Only a positive result
-	// is cached, so if DVMP loads after our first call we still pick it up on a later call.
+	// is cached, so a DVMP that loads later is still picked up on a later call.
 	private static Type _mpApiType;
 
 	// Resolved once with the type above: name-based property lookups are not free
@@ -398,12 +399,12 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			if (serverProp != null)
 				return serverProp.GetValue(null) != null;
 
-			// DVMP found but API shape unrecognised — refuse requests to be safe
+			// DVMP found but its API shape is unrecognised, so refuse requests
 			return false;
 		}
 		catch
 		{
-			return true; // fail open — reflection error means assume singleplayer
+			return true; // fail open: a reflection error means assume singleplayer
 		}
 	}
 
@@ -456,9 +457,9 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		string text = ctx.Request.Url.AbsolutePath.ToLower();
 		try
 		{
-			// The prefix accepts any Host so the tunnel can reach us, so this check is
-			// what keeps the listener local. It runs before routing, which covers
-			// /ping and the debug routes too.
+			// The prefix accepts any Host so the tunnel can reach it, which leaves this
+			// check as the only thing keeping the listener local. It runs before
+			// routing, so it covers every route.
 			if (!IsLocalRequest(ctx.Request.RemoteEndPoint))
 			{
 				LogRefusedRemoteRequest();
@@ -474,8 +475,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				return;
 			}
 
-			// Liveness only, so the answer carries nothing about the session. Used to
-			// check that a tunnel reaches the mod, including while setting up
+			// Liveness only, so the answer carries nothing about the session. Confirms
+			// that a tunnel reaches the mod, including while setting up
 			// Cloudflare Access (see docs/cloudflare-access.md).
 			if (ctx.Request.HttpMethod == "GET" && text == "/ping")
 			{
@@ -520,7 +521,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 		try
 		{
-			// Target the Multiplayer assembly directly — we know it exists from debug
+			// Target the Multiplayer assembly by name.
 			Assembly mpAsm = null;
 			foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
 			{
@@ -553,7 +554,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 					if (settingsObj == null)
 					{
-						Main.ModEntry.Logger.Warning("[GRDNConnect] Settings not found on any known type — check UMM log");
+						Main.ModEntry.Logger.Warning("[GRDNConnect] Settings not found on any known type. Check the UMM log");
 					}
 					else
 					{
@@ -640,8 +641,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			return;
 		}
 
-		// Gather job details BEFORE completion — TryCompleteJob removes the job from
-		// currentJobs on success so we can't read them afterwards.
+		// Read the job before completing it: TryCompleteJob removes it from
+		// currentJobs on success, and the fields are unreadable after that.
 		string jobType = null, departure = null, destination = null, cargo = null;
 		int carCount = 0;
 		Job target = null;
@@ -732,15 +733,15 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			return;
 		}
 
-		// The bot also sends "clientSecret", the weaker token it used to hand to
-		// clients. Nothing reads it here: clients no longer call the bot, they ask
-		// the host to (see BotCall), so the only token in play is this host's.
+		// The bot also sends "clientSecret". Nothing reads it here: a client asks
+		// the host to make its bot calls, see BotCall, so the only token in play is
+		// this host's.
 
 		_sessionBotUrl = accepted;
 		// An empty secret clears the stored token.
 		_sessionBotSecret = secret;
 
-		// Update live radio channel list (always safe to call — no-ops if no channels key)
+		// Safe to call either way: it no-ops when there is no channels key.
 		RadioIntegration.UpdateChannelsFromJson(json);
 
 		Main.ModEntry.Logger.Log(
@@ -769,8 +770,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 	/// <summary>
 	/// True once this host can reach the bot, which is what "an ops session is open"
-	/// means from a client's point of view. Clients are told this instead of being
-	/// given the URL and token, which they no longer need.
+	/// means from a client's point of view. A client is told this rather than
+	/// being given the URL and token.
 	/// </summary>
 	private static bool HostHasBotConfig =>
 		!string.IsNullOrEmpty(_sessionBotUrl ?? HostConfig.BotUrl)
@@ -778,14 +779,14 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 	/// <summary>
 	/// Client side: config just arrived from the host over the packet channel.
-	/// Empty botUrl means the host has not started an ops session yet, so we keep
-	/// what we have and let the retry loop ask again.
+	/// An empty botUrl means the host has not started an ops session yet, so the
+	/// stored config is kept and the retry loop asks again.
 	/// </summary>
 	internal static void ApplySessionConfigFromHost(bool sessionActive, string channelsJson)
 	{
 		if (!sessionActive)
 		{
-			Main.LogVerbose("[GRDNConnect] Host has no ops session yet — will ask again.");
+			Main.LogVerbose("[GRDNConnect] Host has no ops session yet, will ask again.");
 			return;
 		}
 
@@ -799,14 +800,13 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	/// <summary>
-	/// Client side: the host has told us an ops session is open, so radio actions
-	/// are worth relaying. Replaces the old test of "do we hold a secret", which no
-	/// longer applies now that clients hold none.
+	/// Client side: true once the host has reported an open ops session, which is
+	/// when a radio action is worth relaying.
 	/// </summary>
 	private static bool _clientSessionActive;
 
 	/// <summary>
-	/// Client side: forget what we learned from the last host. Called when a client
+	/// Client side: forget what the previous host reported. Called when a client
 	/// session starts or stops, so reconnecting to a different host starts clean
 	/// instead of inheriting "already configured" or "refused on version".
 	/// </summary>
@@ -850,12 +850,10 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	// ── Client config request loop ────────────────────────────────────────────
-	// Asks the host over the DVMP packet channel until we hold a secret. The old
-	// version of this reached for the host's IP and HTTP port, which needed the
-	// address to be discoverable AND port 7230 to be open through the router;
-	// neither held in practice. Retries are cheap now (one small packet), but the
-	// host also broadcasts on /session start, so this is mostly a safety net for
-	// clients that connected before the packet handler was registered.
+	// Asks the host over the DVMP packet channel until it confirms a session. One
+	// small packet per retry, and the host also broadcasts on /session start, so
+	// this is mostly a safety net for a client that connected before the packet
+	// handler was registered.
 	private IEnumerator RequestClientConfigLoop()
 	{
 		// Let the multiplayer session settle before the first ask.
@@ -863,15 +861,14 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 		for (int attempt = 0; attempt < 40; attempt++)
 		{
-			// Stop once the host has confirmed a session. Clients hold no secret
-			// now, so the old "do we have a secret" test no longer applies.
+			// Stop once the host has confirmed a session.
 			if (_clientSessionActive) yield break;
 
 			// Version refusal is terminal. Neither build changes mid-session, so
 			// asking again cannot help. The handler has already logged what to do.
 			if (ConnectMpChannel.ProtocolMismatch) yield break;
 
-			// Hosting or singleplayer: the bot pushes to us directly.
+			// Hosting or singleplayer: the bot pushes straight to this instance.
 			if (IsHostOrSingleplayer()) yield break;
 
 			ConnectMpChannel.RequestSessionConfig();

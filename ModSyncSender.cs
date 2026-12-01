@@ -293,7 +293,7 @@ public class ModSyncSender : MonoBehaviour
                 if (category[entry.Info.Id] != "required") continue;
 
                 // UMM has already parsed "Id-1.2.3" into key and version here, so
-                // these keys are plain ids and need no stripping of our own.
+                // these keys are plain ids and need no stripping here.
                 foreach (string needed in entry.Requirements.Keys)
                 {
                     string current;

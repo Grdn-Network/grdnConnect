@@ -23,7 +23,7 @@ public static class RadioIntegration
 {
     private static MonoBehaviour _host;
 
-    // ── Dynamic channel list — pushed by the bot on /session start + every 90s ─
+    // ── Dynamic channel list: pushed by the bot on /session start + every 90s ─
     private static List<(string name, string vcId)> _sessionChannels
         = new List<(string, string)>();
 
@@ -92,11 +92,11 @@ public static class RadioIntegration
         _host = coroutineHost;
 
         // 1. Is CommsRadioAPI installed and active at runtime?
-        // UMM mod ID is "CommsRadioAPI" (from its Info.json) — not "dv-comms-radio-api".
+        // UMM mod ID is "CommsRadioAPI" (from its Info.json), not "dv-comms-radio-api".
         var apiMod = UnityModManagerNet.UnityModManager.FindMod("CommsRadioAPI");
         if (apiMod == null || !apiMod.Active)
         {
-            Main.ModEntry.Logger.Log("[GRDNConnect] CommsRadioAPI not installed — radio integration disabled.");
+            Main.ModEntry.Logger.Log("[GRDNConnect] CommsRadioAPI not installed, so radio integration is disabled.");
             return;
         }
 
@@ -108,20 +108,20 @@ public static class RadioIntegration
         //    prevent the other from registering.
         ControllerAPI.Ready += () =>
         {
-            // GRDN Radio — always registered. Idle until player presses BROWSE.
+            // GRDN Radio: always registered, idle until the player presses BROWSE.
             // ActiveChannels is read live on each open so updates from the bot
             // or from the polling coroutine appear without a game restart.
             try
             {
                 CommsRadioMode.Create(new GRDNRadioState(channels, OnChannelSelected), Color.white, null);
-                Main.ModEntry.Logger.Log($"[GRDNConnect] GRDN RADIO registered — {channels.Count} channel(s) at load time.");
+                Main.ModEntry.Logger.Log($"[GRDNConnect] GRDN RADIO registered with {channels.Count} channel(s) at load time.");
             }
             catch (Exception ex)
             {
                 Main.ModEntry.Logger.Error("[GRDNConnect] GRDN RADIO init error: " + ex.Message);
             }
 
-            // GRDN Crew — in-game loco assignment (independent of radio channels)
+            // GRDN Crew: in-game loco assignment, independent of radio channels
             try
             {
                 CommsRadioMode.Create(new GRDNCrewState(_host), Color.yellow, null);
@@ -136,7 +136,7 @@ public static class RadioIntegration
 
     // ── Push callback ─────────────────────────────────────────────────────────
 
-    // ── Radio push result — checked by GRDNRadioState.OnUpdate while in Sent state ─
+    // ── Radio push result: checked by GRDNRadioState.OnUpdate while in Sent state ─
     // 0 = pending, 1 = success, 2 = failure
     internal static int RadioResult = 0;
 
@@ -153,11 +153,11 @@ public static class RadioIntegration
     private static IEnumerator PushRadioChange(string vcId)
     {
         // RealisticRadio: require player to be in a loco before switching channels.
-        // Default off — anyone can switch their Discord VC from anywhere.
+        // Default off: anyone can switch their Discord VC from anywhere.
         string trainNumber = GetPlayerTrainNumber();
         if (Main.Settings.RealisticRadio && string.IsNullOrEmpty(trainNumber))
         {
-            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped — not in a loco (RealisticRadio on).");
+            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped: not in a loco (RealisticRadio on).");
             yield break;
         }
 
@@ -168,7 +168,7 @@ public static class RadioIntegration
         // Need at least one identifier to route the push
         if (steamId == 0 && string.IsNullOrEmpty(trainNumber))
         {
-            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped — no Steam ID and no train number.");
+            Main.ModEntry.Logger.Warning("[GRDNConnect] Radio push skipped: no Steam ID and no train number.");
             yield break;
         }
 
@@ -192,7 +192,7 @@ public static class RadioIntegration
             yield break;
         }
 
-        // The bot replies with a "status" telling us what actually happened
+        // The bot replies with a "status" naming what actually happened
         // (moved / not_linked / not_in_voice / ...). Success alone does NOT mean
         // someone was moved, so read the status. A bot that sends no status is
         // treated as success, so the two can be deployed in any order without a
@@ -278,7 +278,7 @@ public static class RadioIntegration
     /// <summary>
     /// Maps a DV TrainCarType enum name to the GRDN loco type code used in /setcrew.
     /// Confirmed: LocoDiesel=DE6, LocoSteamHeavy=S282, LocoMicroshunter=BE2.
-    /// Others are best-guess based on DV naming conventions — verify in-game if needed.
+    /// Others are guesses from DV naming conventions, so verify in game if needed.
     /// </summary>
     internal static string MapCarType(string carType)
     {
@@ -294,7 +294,7 @@ public static class RadioIntegration
             case "LocoDM3":           return "DM3";
             case "LocoS060":          return "S060";
             case "HandCar":           return "Handcar";
-            default:                  return null;  // unknown — locoType omitted from push
+            default:                  return null;  // unknown, so locoType is omitted from the push
         }
     }
 
@@ -371,9 +371,9 @@ public static class RadioIntegration
     // ── Channel delivery ──────────────────────────────────────────────────────
     // Nothing here runs on a timer. The channel list arrives:
     //
-    //   Host   — in the bot's /session-config push, which the bot sends when the
+    //   Host:   in the bot's /session-config push, which the bot sends when the
     //            Discord channel list actually changes.
-    //   Client — in ConnectConfigV3Packet.ChannelsJson from the host, on request at
+    //   Client: in ConnectConfigV3Packet.ChannelsJson from the host, on request at
     //            join and on any change after.
     //
     // No code path polls the bot for channels.
@@ -381,11 +381,11 @@ public static class RadioIntegration
     // ── Steam identity ────────────────────────────────────────────────────────
     // Returns the local player's Steam ID64 and display name.
     // Uses reflection so no compile-time reference to Facepunch.Steamworks is
-    // needed — the DLL is always loaded by Derail Valley itself at runtime.
+    // needed: the DLL is always loaded by Derail Valley itself at runtime.
     // Returns (0, "") gracefully if Steam is not initialised.
     //
     // KEY: In Facepunch.Steamworks, SteamId.Value is a PUBLIC FIELD, not a
-    // property. GetProperty("Value") silently returns null. We try GetField first.
+    // property, so GetProperty("Value") returns null. GetField is tried first.
     internal static (ulong id, string name) GetLocalSteamInfo()
     {
         try
@@ -398,14 +398,14 @@ public static class RadioIntegration
                 var clientType = asm.GetType("Steamworks.SteamClient");
                 if (clientType == null) continue;
 
-                // IsValid — only bail if it's explicitly false.
+                // IsValid: only bail when it is explicitly false.
                 // If the property doesn't exist in this version, continue anyway.
                 var isValidProp = clientType.GetProperty("IsValid",
                     BindingFlags.Public | BindingFlags.Static);
                 if (isValidProp != null && !(bool)isValidProp.GetValue(null))
                     return (0, "");
 
-                // SteamId — try both common property names used across versions
+                // SteamId: try both common property names used across versions
                 ulong id = 0;
                 foreach (var idPropName in new[] { "SteamId", "SteamID" })
                 {
@@ -419,7 +419,7 @@ public static class RadioIntegration
                     var t = steamIdObj.GetType();
 
                     // Facepunch.Steamworks declares SteamId.Value as a public field,
-                    // not a property — GetProperty("Value") will silently return null.
+                    // not a property, so GetProperty("Value") returns null silently.
                     // Try field first, then property as a fallback for other bindings.
                     var valueField = t.GetField("Value", BindingFlags.Public | BindingFlags.Instance);
                     if (valueField != null)
@@ -442,7 +442,7 @@ public static class RadioIntegration
 
                 if (id == 0)
                     Main.ModEntry.Logger.Warning(
-                        "[GRDNConnect] GetLocalSteamInfo: Steamworks found but Steam ID is 0 — " +
+                        "[GRDNConnect] GetLocalSteamInfo: Steamworks found but Steam ID is 0: " +
                         "Steam may not be fully initialised yet. Radio push will require a train number.");
 
                 return (id, name);
@@ -462,15 +462,15 @@ public static class RadioIntegration
 //
 // TWO-STAGE DESIGN
 // ─────────────────
-// IDLE    (default) — shown when scrolling through radio modes.
+// IDLE    (default): shown when scrolling through radio modes.
 //         LCD is blank. Up/Down return a new idle state (no channel scroll),
 //         so the player can navigate past GRDN RADIO to other modes normally.
 //         Button "BROWSE" (Override) → enters Browse on Activate.
 //
-// BROWSE  — entered by pressing BROWSE. Shows live channel list with Up/Down
+// BROWSE:  entered by pressing BROWSE. Shows the live channel list with Up/Down
 //         arrows. Up/Down scrolls channels. Activate sends the push → Sent.
 //
-// SENT    — LCD shows "Switching..." (Regular). Any button press → Idle.
+// SENT:    the LCD shows "Switching..." (Regular). Any button press → Idle.
 //
 // WHY: if Up/Down scrolled channels in Idle, pressing Up/Down while passing
 // through GRDN RADIO in the mode list would scroll channels instead of
@@ -517,7 +517,7 @@ public class GRDNRadioState : AStateBehaviour
     {
         if (sent)
         {
-            // Result not yet known — show pending; OnUpdate transitions once it arrives.
+            // Result not yet known, so show pending. OnUpdate moves on once it arrives.
             // Prefer the specific message from the bot ("NO LINK", etc.) when present.
             int r = RadioIntegration.RadioResult;
             if (r != 0)
@@ -593,7 +593,7 @@ public class GRDNRadioState : AStateBehaviour
 }
 
 #else
-// ── Stub — compiled when CommsRadioAPI.dll is absent from lib/ ────────────────
+// ── Stub: compiled when CommsRadioAPI.dll is absent from lib/ ────────────────
 public static class RadioIntegration
 {
     public static void TryInit(UnityEngine.MonoBehaviour host) { }

@@ -59,7 +59,7 @@ internal static class HostConfig
 			Parse(File.ReadAllLines(path));
 
 			Main.ModEntry.Logger.Log(
-				$"[GRDNConnect] connect.cfg loaded — " +
+				$"[GRDNConnect] connect.cfg loaded: " +
 				$"url={(string.IsNullOrEmpty(BotUrl) ? "(unset)" : BotUrl)}, " +
 				$"secret={(string.IsNullOrEmpty(BotSecret) ? "(unset)" : "set")}, " +
 				$"{ChannelCount} channel(s).");
@@ -99,7 +99,7 @@ internal static class HostConfig
 				case "bot_secret": secret = val;              break;
 				case "channel":
 				{
-					// "Display Name | 123456789" — split on the LAST pipe so a name
+					// "Display Name | 123456789": split on the LAST pipe so a name
 					// containing a pipe still works.
 					int bar = val.LastIndexOf('|');
 					if (bar <= 0) break;
@@ -143,8 +143,8 @@ internal static class HostConfig
 	/// <summary>
 	/// Write a fresh connect.cfg, carrying over anything already set in Settings.xml.
 	/// Settings.xml is read as raw XML rather than through the Settings class,
-	/// because these fields have been removed from that class: UMM would simply
-	/// drop the old elements and the values would be lost on the next save.
+	/// because the Settings class does not declare these fields: UMM would drop
+	/// the elements and the values would be lost on the next save.
 	/// Settings.xml itself is left untouched.
 	/// </summary>
 	private static void CreateWithMigration(string path)
@@ -219,7 +219,7 @@ internal static class HostConfig
 			.Trim();
 	}
 
-	/// <summary>Pull name/vcId pairs out of the old RadioChannelsJson so they survive migration.</summary>
+	/// <summary>Pull name/vcId pairs out of Settings.xml's RadioChannelsJson.</summary>
 	private static List<KeyValuePair<string, string>> ParseLegacyChannels(string json)
 	{
 		var result = new List<KeyValuePair<string, string>>();
