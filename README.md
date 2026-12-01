@@ -10,6 +10,13 @@ Derail Valley mod that links your game to the GRDN Operations Discord bot: the l
 
 On the GRDN bot there's nothing else to set: the bot sends the mod its address, token and radio channels at `/session start`.
 
+## Comms radio
+
+Connect adds two modes to the comms radio.
+
+- **GRDN RADIO** switches your Discord voice channel. Up and Down browse the crew channels, the action button picks one, and the bot moves you there. You have to be linked and already in a voice channel.
+- **GRDN CREW** registers you to a loco. Point the radio at the loco from outside, the way the switch changer works, and press the action button. The bot updates your train number and loco type, your nickname and the train board. Run `/setcrew` in Discord once first. If the screen shows the wrong loco, press Up or Down to rescan.
+
 ## Settings
 
 In UMM's settings for GRDN Connect. All of them apply straight away.
