@@ -1,5 +1,5 @@
-// Turns a car ID into the train number the bot keys on. Shared by the radio, crew
-// mode and the stats tracker, which each did it with their own Regex.
+// Turns a car ID into the train number the bot keys on. Shared by the radio,
+// crew mode and the stats tracker.
 
 internal static class TrainId
 {
