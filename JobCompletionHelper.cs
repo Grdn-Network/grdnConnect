@@ -82,13 +82,10 @@ public static class JobCompletionHelper
 				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
 				System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.FlattenHierarchy;
 
-			Type jobType = ((object)job).GetType();
-			object taskList = jobType.GetField("tasks", bf)?.GetValue(job)
-			               ?? jobType.GetProperty("tasks", bf)?.GetValue(job);
-			if (!(taskList is System.Collections.IEnumerable tasks)) return false;
+			if (job.tasks == null) return false;
 
 			var moves = new List<(Car car, Track dest)>();
-			CollectCarMoves(tasks, bf, moves);
+			CollectCarMoves(job.tasks, bf, moves);
 
 			if (moves.Count == 0)
 			{
@@ -164,13 +161,10 @@ public static class JobCompletionHelper
 			const System.Reflection.BindingFlags bf =
 				System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
 				System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.FlattenHierarchy;
-			Type jt = ((object)job).GetType();
-			object taskList = jt.GetField("tasks", bf)?.GetValue(job)
-			               ?? jt.GetProperty("tasks", bf)?.GetValue(job);
-			if (!(taskList is System.Collections.IEnumerable tasks)) return null;
+			if (job.tasks == null) return null;
 
 			var moves = new List<(Car, Track)>();
-			CollectCarMoves(tasks, bf, moves);
+			CollectCarMoves(job.tasks, bf, moves);
 
 			// Keep the LAST destination per car (where it should end up).
 			var lastDest = new Dictionary<string, (Car car, Track dest)>();
