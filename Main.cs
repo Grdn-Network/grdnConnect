@@ -44,13 +44,6 @@ public class Main
 		Object.DontDestroyOnLoad((Object)(object)_hostObject);
 		_hostObject.AddComponent<GRDNConnectBehaviour>();
 
-		// Hotbox / defect monitor — SHELVED. The defect-detection concept was scrapped,
-		// so the component is never attached: no timer, no scene scans, no alerts fire.
-		// DefectMonitor.cs is kept intact so it can be revived later; re-enable by
-		// restoring the line below (and its Settings toggle, removed because a
-		// setting that does nothing is worse than no setting).
-		//   _hostObject.AddComponent<DefectMonitor>();
-
 		// Car-miles stats tracker — polls every 15 s, flushes to bot every 60 s.
 		// Host-only; exits silently when no bot URL is available.
 		_hostObject.AddComponent<StatsTracker>();
