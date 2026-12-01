@@ -595,8 +595,8 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			{
 				string jobState = JobCompletionHelper.GetJobState(item);
 				JobDetails det = DetailsFor(item);
-				string s = det.Departure ?? "—";
-				string s2 = det.Destination ?? "—";
+				string s = det.Departure ?? "-";
+				string s2 = det.Destination ?? "-";
 				string[] obj = new string[11]
 				{
 					"{\"id\":\"",
@@ -925,22 +925,6 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		res.OutputStream.Close();
 	}
 
-	private string GetChainDataField(Job job, string fieldName)
-	{
-		try
-		{
-			Type type = ((object)job).GetType();
-			PropertyInfo chainDataProp = type.GetProperty("chainData", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-			if (chainDataProp == null) return null;
-			object chainData = chainDataProp.GetValue(job);
-			if (chainData == null) return null;
-			PropertyInfo field = chainData.GetType().GetProperty(fieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-			if (field == null) return null;
-			return field.GetValue(chainData)?.ToString();
-		}
-		catch { return null; }
-	}
-
 	private string ExtractJsonString(string json, string key)
 	{
 		int num = json.IndexOf("\"" + key + "\"", StringComparison.OrdinalIgnoreCase);
@@ -1067,12 +1051,12 @@ public class GRDNConnectBehaviour : MonoBehaviour
 					if (!firstJob) sb.Append(",");
 					firstJob = false;
 					JobDetails det = DetailsFor(job);
-					string dep   = Escape(det.Departure   ?? "—");
-					string des   = Escape(det.Destination ?? "—");
+					string dep   = Escape(det.Departure   ?? "-");
+					string des   = Escape(det.Destination ?? "-");
 					string jt    = Escape(((object)job.jobType).ToString());
 					string state = Escape(JobCompletionHelper.GetJobState(job) ?? "Unknown");
-					string trk   = Escape(det.Track ?? "—");
-					string cargo = Escape(det.Cargo ?? "—");
+					string trk   = Escape(det.Track ?? "-");
+					string cargo = Escape(det.Cargo ?? "-");
 					sb.Append($"{{\"jobId\":\"{Escape(job.ID)}\",\"type\":\"{jt}\",\"state\":\"{state}\"," +
 					          $"\"departure\":\"{dep}\",\"destination\":\"{des}\"," +
 					          $"\"track\":\"{trk}\",\"cargo\":\"{cargo}\"}}");
@@ -1118,8 +1102,9 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				foreach (Task task in job.tasks)
 					CollectCarGuids(task, d.CarGuids, 0);
 
-			d.Departure   = GetChainDataField(job, "chainOriginYardId");
-			d.Destination = GetChainDataField(job, "chainDestinationYardId");
+			StationsChainData chain = job.chainData;
+			d.Departure   = chain?.chainOriginYardId;
+			d.Destination = chain?.chainDestinationYardId;
 			d.Track       = FindDestinationTrack(job);
 			d.Cargo       = FindCargo(job.tasks);
 		}
