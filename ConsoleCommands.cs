@@ -48,8 +48,8 @@ internal static class ConsoleCommands
 	{
 		HostConfig.Load();
 
-		// Push the reloaded channel list into the live radio integration, otherwise
-		// the file would be read but the radio would keep the old channels.
+		// The radio integration holds its own copy of the channel list, so reading
+		// the file is not enough on its own.
 		GRDNConnectBehaviour.ApplySettingsChange();
 
 		string msg = $"connect.reload: connect.cfg re-read from {HostConfig.FilePath}";

@@ -1,7 +1,7 @@
 // GRDNCrewMode.cs
-// GRDN Crew radio mode — aim the comms radio at a loco and press ASSIGN.
+// GRDN Crew radio mode: aim the comms radio at a loco and press ASSIGN.
 // Works exactly like the switch changer: point at the loco from outside and click.
-// Only recognises locos (IsLoco == true) — tenders and cargo cars are ignored.
+// Only recognises locos (IsLoco == true): tenders and cargo cars are ignored.
 //
 // HOW IT WORKS
 // ─────────────
@@ -29,7 +29,7 @@
 // SWITCHING LOCOS MID-OP
 // ───────────────────────
 // 1. Stand alongside the new loco so it's in your crosshair.
-// 2. Open GRDN CREW — LCD shows the loco type + number.
+// 2. Open GRDN CREW: the LCD shows the loco type and number.
 //    (If the display is stale, tap Up or Down to rescan.)
 // 3. Press ASSIGN.
 #if COMMS_RADIO_API
@@ -53,7 +53,7 @@ public class GRDNCrewState : AStateBehaviour
     // ── Display state enum ─────────────────────────────────────────────────────
     private enum Disp { Idle, Pending, Success, Failure }
 
-    // ── Static result signal — set by the PostCrewAssign coroutine ────────────
+    // ── Static result signal: set by the PostCrewAssign coroutine ────────────
     // Reset to Idle before each send; set to Success/Failure on completion.
     // Unity coroutines run on the main thread so no volatile needed.
     private static Disp _crewResult = Disp.Idle;
@@ -62,7 +62,7 @@ public class GRDNCrewState : AStateBehaviour
     private static string _lastRegisteredTrain = null;
 
     // ── Selection-box highlight ────────────────────────────────────────────────
-    // A separate cube GameObject sized to the targeted loco's bounds — exactly
+    // A separate cube GameObject sized to the targeted loco's bounds, exactly
     // how the vanilla Clear comms radio mode shows its cyan selection box.
     // The VanillaMaterial.Valid material is designed for this cube, NOT for the
     // car's own MeshRenderers (applying it there tints the entire viewport).
@@ -72,7 +72,7 @@ public class GRDNCrewState : AStateBehaviour
 
     private const float RAYCAST_RANGE = 100f;
 
-    // ── Entry point — called when this mode is first constructed ──────────────
+    // ── Entry point: called when this mode is first constructed ──────────────
     public GRDNCrewState(MonoBehaviour host)
         : this(host, ScanTarget(null), Disp.Idle)
     { }
@@ -93,7 +93,7 @@ public class GRDNCrewState : AStateBehaviour
         _disp        = disp;
     }
 
-    // ── Real-time targeting — updates LCD as the player aims ──────────────────
+    // ── Real-time targeting: updates the LCD as the player aims ──────────────────
     public override AStateBehaviour OnUpdate(CommsRadioUtility utility)
     {
         // Pending: check if the coroutine has posted a result
@@ -128,7 +128,7 @@ public class GRDNCrewState : AStateBehaviour
     {
         switch (action)
         {
-            // Up / Down — always rescan, clears any result or pending state
+            // Up / Down: always rescan, clearing any result or pending state
             case InputAction.Up:
             case InputAction.Down:
                 ClearHighlightBox();
@@ -142,7 +142,7 @@ public class GRDNCrewState : AStateBehaviour
                     return new GRDNCrewState(_host, ScanTarget(utility.SignalOrigin), Disp.Idle);
                 }
 
-                // Nothing targeted — fresh scan
+                // Nothing targeted: fresh scan
                 if (_trainNumber == null)
                 {
                     ClearHighlightBox();
@@ -250,7 +250,7 @@ public class GRDNCrewState : AStateBehaviour
 
     // ── Selection-box helpers ──────────────────────────────────────────────────
     // Creates a cube GameObject at the car's world-axis-aligned bounds and applies
-    // VanillaMaterial.Valid (cyan) to it — this is exactly what the vanilla Clear
+    // VanillaMaterial.Valid (cyan) to it, which is exactly what the vanilla Clear
     // comms radio mode does to produce the selection box shown in-game.
     // Never touches the car's own MeshRenderers.
 
@@ -266,7 +266,7 @@ public class GRDNCrewState : AStateBehaviour
         {
             // Compute bounds in the car's own local space so the box rotates with the loco.
             // Using car.transform.InverseTransformPoint converts each collider's world-space
-            // center into car-local coordinates — the resulting box aligns to the car's axes
+            // center into car-local coordinates, so the resulting box aligns to the car's axes
             // rather than the world axes, so it looks correct on curves and diagonal tracks.
             var allColliders = car.GetComponentsInChildren<BoxCollider>();
             Bounds? localBounds = null;
@@ -280,7 +280,7 @@ public class GRDNCrewState : AStateBehaviour
                     c.transform.TransformPoint(c.center));
 
                 // Approximate half-extents in car-local space (ignores sub-collider rotation,
-                // which is fine — loco body colliders are almost always axis-aligned to the car)
+                // which is fine, since loco body colliders are almost always axis-aligned)
                 Vector3 halfSize = c.size * 0.5f;
 
                 if (localBounds == null)
@@ -307,7 +307,7 @@ public class GRDNCrewState : AStateBehaviour
                 localBounds = new Bounds(localCenter, car.transform.InverseTransformVector(world.size));
             }
 
-            // Spawn a plain cube parented to the car — inherits its rotation and position
+            // Spawn a plain cube parented to the car, which inherits its rotation and position
             _highlightBox = GameObject.CreatePrimitive(PrimitiveType.Cube);
             var col = _highlightBox.GetComponent<Collider>();
             if (col != null) UnityEngine.Object.Destroy(col);

@@ -152,8 +152,8 @@ public static class JobCompletionHelper
 		}
 	}
 
-	// Best-effort "why didn't it complete" — lists job cars whose current track
-	// doesn't match their task's destination track. Returns null if undeterminable.
+	// Lists the job cars whose current track does not match their task's
+	// destination. Returns null when it cannot be determined.
 	private static string BuildCompletionDiagnostic(Job job)
 	{
 		try
@@ -184,7 +184,7 @@ public static class JobCompletionHelper
 		catch { return null; }
 	}
 
-	// " — <diagnostic>" or "" so callers can append it to an error/log verbatim.
+	// Either ": <diagnostic>" or an empty string, so a caller can append it as is.
 	private static string DiagSuffix(Job job)
 	{
 		string d = BuildCompletionDiagnostic(job);

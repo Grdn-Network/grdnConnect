@@ -6,9 +6,7 @@
 // Valley multiplayer packet channel, because a client holds no bot credential and
 // has no route to the bot.
 //
-// Clients used to call the bot themselves, which meant handing every player in the
-// session a token the bot accepted. Relaying removes the credential from clients
-// entirely and leaves the host as the only caller per session.
+// The host is the only caller per session.
 
 using System.Collections;
 using System.Collections.Generic;

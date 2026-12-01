@@ -44,8 +44,7 @@ public class Main
 		Object.DontDestroyOnLoad((Object)(object)_hostObject);
 		_hostObject.AddComponent<GRDNConnectBehaviour>();
 
-		// Car-miles stats tracker — polls every 15 s, flushes to bot every 60 s.
-		// Host-only; exits silently when no bot URL is available.
+		// Distance stats. Host only, and silent when no bot URL is set.
 		_hostObject.AddComponent<StatsTracker>();
 
 		// Mod auto-sync (BETA). Host pushes its scanned mod list to the bot on
@@ -75,9 +74,8 @@ public class Main
 	{
 		if ((Object)(object)_hostObject != (Object)null)
 		{
-			// Stop the HTTP server NOW — Object.Destroy() is deferred to end-of-frame.
-			// Without this, if Load() is called in the same frame (e.g. UMM mod reload),
-			// the old listener is still bound to the port when the new one tries to start.
+			// Object.Destroy is deferred to the end of the frame, so a reload within the
+			// same frame would find the port still bound.
 			_hostObject.GetComponent<GRDNConnectBehaviour>()?.StopListener();
 			Object.Destroy((Object)(object)_hostObject);
 			_hostObject = null;

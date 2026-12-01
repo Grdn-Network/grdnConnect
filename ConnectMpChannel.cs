@@ -26,7 +26,8 @@ internal static class ConnectMpChannel
 	internal static bool TransportArmed { get; private set; }
 
 	/// <summary>
-	/// Client side: the host refused us on protocol version. Terminal, because
+	/// Client side: the host refused this client on protocol version. Terminal,
+	/// because
 	/// retrying cannot change either build, so the retry loop stops instead of
 	/// asking 40 times. The log line says what to do about it.
 	/// </summary>
@@ -44,7 +45,7 @@ internal static class ConnectMpChannel
 		ProtocolMismatch = false;
 #if DVMP_API
 		// Waiting coroutines time out on their own; dropping the entries means a
-		// late reply from the old host finds nothing to complete.
+		// reply from a host this client has left finds nothing to complete.
 		_pendingRelays.Clear();
 #endif
 		GRDNConnectBehaviour.ResetClientSessionState();
@@ -145,7 +146,7 @@ internal static class ConnectMpChannel
 
 	/// <summary>
 	/// Arm the transport. Safe to call repeatedly (mod load AND world load):
-	/// assemblies load lazily in .NET, so at our load time dv-mp may not have
+	/// assemblies load lazily in .NET, so at mod load time dv-mp may not have
 	/// touched its own API yet and MultiplayerAPI.dll can be absent from the
 	/// AppDomain even though the mod is installed. This forces it in from the
 	/// Multiplayer mod's own folder. Does nothing when DVMP is not installed,
@@ -302,8 +303,8 @@ internal static class ConnectMpTransport
 					$"(protocol {ConnectMpChannel.ProtocolVersion}). No session config sent, so their radio " +
 					"and voice switching will not work until both sides run the same version.");
 
-				// Tell them why. Empty config, our versions, so their log names the
-				// problem rather than timing out in silence.
+				// An empty config carrying this host's versions, so the client's log
+				// names the problem rather than timing out in silence.
 				SendConfigTo(sender, false, "[]");
 				return;
 			}
@@ -440,7 +441,7 @@ internal static class ConnectMpTransport
 		}, target);
 	}
 
-	/// <summary>Client side: ask the host to make a bot call for us.</summary>
+	/// <summary>Client side: ask the host to make a bot call.</summary>
 	[MethodImpl(MethodImplOptions.NoInlining)]
 	internal static void SendBotRequest(byte requestId, string route, string bodyJson)
 	{
@@ -478,10 +479,10 @@ public class ConnectConfigRequestV3Packet : MPAPI.Interfaces.Packets.IPacket
 }
 
 /// <summary>
-/// Server to client: what a client needs for its radio, which is no longer a
-/// credential. Clients reach the bot only by asking the host (see BotCall), so no
-/// URL and no token are sent. A Protocol that does not match the client's is a
-/// refusal, whatever else the packet holds. Auto-serialized.
+/// Server to client: what a client needs for its radio. No URL and no token: a
+/// client reaches the bot by asking the host, see BotCall. A Protocol that does
+/// not match the client's is a refusal, whatever else the packet holds.
+/// Auto-serialized.
 /// </summary>
 public class ConnectConfigV3Packet : MPAPI.Interfaces.Packets.IPacket
 {
