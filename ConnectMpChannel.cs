@@ -1,63 +1,18 @@
-// ConnectMpChannel.cs
-// Carries the session config (bot URL + per-session secret) from the host to
-// clients over dv-multiplayer's mod packet API, replacing the old HTTP fetch.
+// Carries session config from the host to its clients over dv-multiplayer's
+// mod packet API.
 //
-// WHY THIS REPLACES THE HTTP FETCH
-// ─────────────────────────────────
-// The old path had the client discover the host's IP by reflection and then GET
-// http://<host>:7230/client-config. That needed two things to be true at once:
-//   1. the host's address had to be discoverable (it was not: dv-mp's public API
-//      exposes no server address, and the reflection probe returned null, which is
-//      the "Could not determine server address" line in the log), and
-//   2. the host's port 7230 had to be reachable from the client, which for most
-//      players it is not, because nothing forwards it through their router.
-// Neither is required here: the game already has a working, NAT-traversing,
-// authenticated connection between host and client, so the config rides on that.
-//
-// SHAPE (mirrors DLE's DleMpChannel, deliberately)
-// ────────────────────────────────────────────────
 // ConnectMpChannel holds pure BCL state and is safe to call from anywhere,
-// singleplayer included. ConnectMpTransport touches MPAPI types in method bodies
+// singleplayer included. ConnectMpTransport names MPAPI types in method bodies
 // only and every one of those methods is NoInlining, so the soft-referenced
-// MultiplayerAPI.dll is not loaded until such a method actually RUNS. In
-// singleplayer none of them ever do.
-//
-// A client greeting a host that does not run GRDNConnect costs that host one
-// logged dv-mp parse warning and nothing else.
+// MultiplayerAPI.dll is not loaded until one of them runs.
 
 using System;
 using System.Runtime.CompilerServices;
 
 internal static class ConnectMpChannel
 {
-	/// <summary>
-	/// Wire format version for the packets below. Bump it whenever a field is
-	/// added, removed or changes meaning, because dv-mp auto-serializes these and
-	/// a mismatched shape does not deserialize.
-	///
-	/// Host and client compare this before anything else. A mismatch is refused
-	/// rather than warned about: the packets genuinely do not line up, so there is
-	/// nothing useful to salvage. A difference in mod version alone, on the same
-	/// protocol, is only a warning.
-	///
-	/// This byte is a second line of defence, not the first. LiteNetLib keys each
-	/// subscription by a hash of the packet CLASS NAME, so the name is the real wire
-	/// identity and the byte is only readable once a packet has already been matched
-	/// to a type. Two builds that share a class name but not its fields will
-	/// mis-deserialize before anything gets as far as comparing this. That is what
-	/// happened between the betas and protocol 3, and why the protocol-3 packets
-	/// carry a V3 suffix.
-	///
-	/// So: a new protocol version that changes any field MUST also rename its
-	/// packet classes. Bumping the byte alone is not enough.
-	///
-	/// 3: config reply drops BotUrl and Secret, since clients no longer call the
-	///    bot. Adds the bot request relay packets. Classes renamed to ...V3Packet,
-	///    and the beta class names kept as tombstones at the bottom of this file.
-	/// 2: added Protocol/ModVersion to both packets and ChannelsJson to the reply.
-	/// 1: 0.93.0-beta.1 to beta.4. BotUrl + Secret only. Shared the unsuffixed class
-	///    names, which is the bug the V3 suffix fixes.
-	/// </summary>
+	// Reported in the handshake so a mismatch is logged. Packets are append-only:
+	// never change an existing class's fields, add a new class instead.
 	internal const byte ProtocolVersion = 3;
 
 	/// <summary>
@@ -373,33 +328,6 @@ internal static class ConnectMpTransport
 				(active ? "(session open)." : "(no session started yet)."));
 		});
 
-		// Tombstone handler for the 0.93.0 beta wire format.
-		//
-		// LiteNetLib keys a subscription by a hash of the packet class name, so the
-		// name is the wire identity. betas 1 to 4 send a class of this name holding a
-		// single byte, and protocol 3 renamed its own packets precisely so those bytes
-		// can never be read as a protocol-3 packet. Registering the old name with the
-		// old shape gives a beta client's packet somewhere to land, instead of an
-		// unregistered hash.
-		//
-		// The reply carries empty strings and nothing else. A beta client reads that as
-		// "no session started yet" and keeps asking on its own retry, which is the only
-		// honest answer available: its half of the protocol cannot be served. A real URL
-		// or token here would hand a credential back to exactly the clients this release
-		// stopped giving one to.
-		server.RegisterPacket<ConnectConfigRequestPacket>((packet, sender) =>
-		{
-			Main.ModEntry.Logger.Warning(
-				$"[GRDNConnect] {sender.Username} runs a 0.93.0 beta build (config protocol " +
-				$"{packet.Version}); this host runs {Main.ModVersion} (config protocol " +
-				$"{ConnectMpChannel.ProtocolVersion}). Their radio and voice switching will not " +
-				"work until they update. Sent an empty config.");
-
-			if (_server == null) return;
-			((MPAPI.Interfaces.IServer)_server).SendPacketToPlayer(
-				new ConnectConfigPacket { BotUrl = "", Secret = "" }, sender);
-		});
-
 		// A client asking the host to spend its token on a bot call. The route
 		// allowlist is the whole protection here, so it is checked before anything
 		// else happens and a refusal is logged with the player who asked.
@@ -598,37 +526,6 @@ public class ConnectBotResultV3Packet : MPAPI.Interfaces.Packets.IPacket
 	public bool   Ok           { get; set; }
 	public string ResponseJson { get; set; }
 	public string Error        { get; set; }
-}
-
-/// <summary>
-/// Tombstone: the config request exactly as 0.93.0-beta.1 to beta.4 send it.
-///
-/// This build never sends it. It exists so a beta client's packet lands on a
-/// registered handler rather than an unknown type name. Those builds set Version
-/// and nothing ever read it, so that line had no version gate at all; the field is
-/// here only to match what goes on the wire.
-///
-/// Do not change these fields. They record what shipped, not a design.
-/// </summary>
-public class ConnectConfigRequestPacket : MPAPI.Interfaces.Packets.IPacket
-{
-	public byte Version { get; set; }
-}
-
-/// <summary>
-/// Tombstone: the config reply exactly as 0.93.0-beta.1 to beta.4 read it.
-///
-/// Only ever sent with both fields empty. A beta client reads empty strings as "the
-/// host has not started a session yet" and keeps asking.
-///
-/// Never put a real URL or token in here. These are the clients that hold no
-/// credential of their own by design, and filling this in would hand one back to
-/// every one of them.
-/// </summary>
-public class ConnectConfigPacket : MPAPI.Interfaces.Packets.IPacket
-{
-	public string BotUrl { get; set; }
-	public string Secret { get; set; }
 }
 
 #endif
