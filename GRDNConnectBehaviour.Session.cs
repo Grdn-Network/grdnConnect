@@ -78,9 +78,7 @@ public partial class GRDNConnectBehaviour
 		var result = new BotCallResult();
 		yield return BotCall.PostDirect(route, bodyJson, result);
 
-		// senderName is the player dv-mp authenticated, logged next to the request.
-		// The body still carries whatever identity the client claimed, which MPAPI
-		// gives the host no way to verify.
+		// senderName is the player dv-mp authenticated, logged with the request.
 		Main.LogVerbose(
 			$"[GRDNConnect] relayed {route} for {senderName}: " +
 			(result.Ok ? "ok" : $"failed ({result.Error})"));
