@@ -594,8 +594,9 @@ public class GRDNConnectBehaviour : MonoBehaviour
 			foreach (Job item in currentJobsForApi)
 			{
 				string jobState = JobCompletionHelper.GetJobState(item);
-				string s = GetChainDataField(item, "chainOriginYardId") ?? "—";
-				string s2 = GetChainDataField(item, "chainDestinationYardId") ?? "—";
+				JobDetails det = DetailsFor(item);
+				string s = det.Departure ?? "—";
+				string s2 = det.Destination ?? "—";
 				string[] obj = new string[11]
 				{
 					"{\"id\":\"",
@@ -643,6 +644,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		// currentJobs on success so we can't read them afterwards.
 		string jobType = null, departure = null, destination = null, cargo = null;
 		int carCount = 0;
+		Job target = null;
 		try
 		{
 			var jobs = JobCompletionHelper.GetCurrentJobsForApi();
@@ -651,11 +653,14 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				foreach (var job in jobs)
 				{
 					if (job.ID != jobId) continue;
-					jobType = ((object)job.jobType).ToString();
-					departure   = GetChainDataField(job, "chainOriginYardId");
-					destination = GetChainDataField(job, "chainDestinationYardId");
-					carCount    = GetCarGuidsFromJob(job).Count;
-					cargo       = GetJobCargoType(job);
+
+					target = job;
+					JobDetails det = DetailsFor(job);
+					jobType     = ((object)job.jobType).ToString();
+					departure   = det.Departure;
+					destination = det.Destination;
+					carCount    = det.CarGuids.Count;
+					cargo       = det.Cargo;
 					break;
 				}
 			}
@@ -664,7 +669,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 
 		var (ok, error, wage) = JobCompletionHelper.TryCompleteJob(jobId);
 
-		if (ok) _jobCarGuids.Remove(jobId);
+		if (ok && target != null) _jobDetails.Remove(target);
 
 		var sb = new StringBuilder();
 		sb.Append("{");
@@ -1013,12 +1018,12 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				var activeJobs = JobCompletionHelper.GetCurrentJobsForApi();
 				if (activeJobs != null)
 				{
-					var activeJobIds = new HashSet<string>();
+					var live = new HashSet<Job>();
 
 					foreach (var job in activeJobs)
 					{
-						activeJobIds.Add(job.ID);
-						foreach (var guid in GetCarGuidsFromJob(job))
+						live.Add(job);
+						foreach (var guid in DetailsFor(job).CarGuids)
 						{
 							if (!carGuidToJobs.TryGetValue(guid, out var jlist))
 								carGuidToJobs[guid] = jlist = new List<Job>();
@@ -1026,7 +1031,7 @@ public class GRDNConnectBehaviour : MonoBehaviour
 						}
 					}
 
-					PruneCarGuidCache(activeJobIds);
+					PruneJobDetails(live);
 				}
 				Main.LogVerbose($"[GRDNConnect] /locos: {carGuidToJobs.Count} car GUID(s) mapped");
 			}
@@ -1061,12 +1066,13 @@ public class GRDNConnectBehaviour : MonoBehaviour
 				{
 					if (!firstJob) sb.Append(",");
 					firstJob = false;
-					string dep   = Escape(GetChainDataField(job, "chainOriginYardId")      ?? "—");
-					string des   = Escape(GetChainDataField(job, "chainDestinationYardId") ?? "—");
+					JobDetails det = DetailsFor(job);
+					string dep   = Escape(det.Departure   ?? "—");
+					string des   = Escape(det.Destination ?? "—");
 					string jt    = Escape(((object)job.jobType).ToString());
 					string state = Escape(JobCompletionHelper.GetJobState(job) ?? "Unknown");
-					string trk   = Escape(GetDestinationTrack(job) ?? "—");
-					string cargo = Escape(GetJobCargoType(job)      ?? "—");
+					string trk   = Escape(det.Track ?? "—");
+					string cargo = Escape(det.Cargo ?? "—");
 					sb.Append($"{{\"jobId\":\"{Escape(job.ID)}\",\"type\":\"{jt}\",\"state\":\"{state}\"," +
 					          $"\"departure\":\"{dep}\",\"destination\":\"{des}\"," +
 					          $"\"track\":\"{trk}\",\"cargo\":\"{cargo}\"}}");
@@ -1083,199 +1089,50 @@ public class GRDNConnectBehaviour : MonoBehaviour
 		return sb.ToString();
 	}
 
-	/// <summary>
-	/// Walks the job's task tree and returns the relevant destination track ID.
-	/// For ShuntingLoad/ShuntingUnload: returns the LAST destination track found
-	/// (where cars end up after loading/unloading, not the facility spot).
-	/// For all other types: returns the FIRST destination track found.
-	/// </summary>
-	private string GetDestinationTrack(Job job)
-	{
-		try
-		{
-			const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic
-			                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
-			Type jobType = ((object)job).GetType();
-			object taskList = jobType.GetField("tasks", bf)?.GetValue(job)
-			               ?? jobType.GetProperty("tasks", bf)?.GetValue(job);
-			if (!(taskList is IEnumerable tasks)) return null;
+	// Everything the job endpoints report about a job that cannot change once its
+	// chain is built. Keyed by the Job itself: DV reuses job IDs, so an ID key can
+	// hand a new job the cars of an old one.
+	private readonly Dictionary<Job, JobDetails> _jobDetails =
+		new Dictionary<Job, JobDetails>();
 
-			// SL/SU: last task destination is where cars end up after the operation,
-			// not the intermediate loading/unloading facility track.
-			string jobTypeName = ((object)job.jobType).ToString();
-			bool isShunting = jobTypeName == "ShuntingLoad" || jobTypeName == "ShuntingUnload";
-			return isShunting
-				? FindLastTrackInTasks(tasks, bf)
-				: FindTrackInTasks(tasks, bf);
-		}
-		catch { }
-		return null;
+	private class JobDetails
+	{
+		public readonly List<string> CarGuids = new List<string>();
+		public string Departure;
+		public string Destination;
+		public string Track;
+		public string Cargo;
 	}
 
-	// Returns the FIRST destinationTrack encountered (depth-first).
-	private string FindTrackInTasks(IEnumerable tasks, BindingFlags bf)
+	// Reads a job once and reuses the result. /jobs, /locos and /complete-job all
+	// report the same fields, so whichever asks first warms it for the rest.
+	private JobDetails DetailsFor(Job job)
 	{
-		foreach (var task in tasks)
-		{
-			if (task == null) continue;
-			Type t = task.GetType();
+		if (job == null) return new JobDetails();
+		if (_jobDetails.TryGetValue(job, out JobDetails cached)) return cached;
 
-			// TransportTask.destinationTrack → Track.ID → TrackID.FullDisplayID
-			object trackObj = t.GetField("destinationTrack", bf)?.GetValue(task)
-			               ?? t.GetProperty("destinationTrack", bf)?.GetValue(task);
-			if (trackObj != null)
-			{
-				string full = ExtractFullDisplayID(trackObj, bf);
-				if (!string.IsNullOrEmpty(full)) return full;
-			}
-
-			// Recurse into SequentialTasks.tasks / ParallelTasks.tasks
-			object sub = t.GetField("tasks", bf)?.GetValue(task)
-			          ?? t.GetProperty("tasks", bf)?.GetValue(task);
-			if (sub is IEnumerable subTasks)
-			{
-				string found = FindTrackInTasks(subTasks, bf);
-				if (found != null) return found;
-			}
-		}
-		return null;
-	}
-
-	// Returns the LAST destinationTrack encountered (depth-first, keeps going).
-	private string FindLastTrackInTasks(IEnumerable tasks, BindingFlags bf)
-	{
-		string last = null;
-		foreach (var task in tasks)
-		{
-			if (task == null) continue;
-			Type t = task.GetType();
-
-			object trackObj = t.GetField("destinationTrack", bf)?.GetValue(task)
-			               ?? t.GetProperty("destinationTrack", bf)?.GetValue(task);
-			if (trackObj != null)
-			{
-				string full = ExtractFullDisplayID(trackObj, bf);
-				if (!string.IsNullOrEmpty(full)) last = full;
-			}
-
-			object sub = t.GetField("tasks", bf)?.GetValue(task)
-			          ?? t.GetProperty("tasks", bf)?.GetValue(task);
-			if (sub is IEnumerable subTasks)
-			{
-				string found = FindLastTrackInTasks(subTasks, bf);
-				if (found != null) last = found;
-			}
-		}
-		return last;
-	}
-
-	// Extracts Track.ID.FullDisplayID from a Track object via reflection.
-	private string ExtractFullDisplayID(object trackObj, BindingFlags bf)
-	{
-		object trackId = trackObj.GetType().GetProperty("ID", bf)?.GetValue(trackObj)
-		              ?? trackObj.GetType().GetField("<ID>k__BackingField", bf)?.GetValue(trackObj);
-		return trackId?.GetType().GetProperty("FullDisplayID", bf)?.GetValue(trackId)?.ToString();
-	}
-
-	/// <summary>
-	/// Returns a human-readable cargo type string from the job's tasks.
-	/// Checks WarehouseTask.cargoType first (ShuntingLoad/Unload), then
-	/// TransportTask.transportedCargoPerCar for haul jobs.
-	/// </summary>
-	private string GetJobCargoType(Job job)
-	{
-		try
-		{
-			const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic
-			                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
-			Type jobType = ((object)job).GetType();
-			object taskList = jobType.GetField("tasks", bf)?.GetValue(job)
-			               ?? jobType.GetProperty("tasks", bf)?.GetValue(job);
-			if (taskList is IEnumerable tasks)
-				return FindCargoInTasks(tasks, bf);
-		}
-		catch { }
-		return null;
-	}
-
-	private string FindCargoInTasks(IEnumerable tasks, BindingFlags bf)
-	{
-		foreach (var task in tasks)
-		{
-			if (task == null) continue;
-			Type t = task.GetType();
-
-			// WarehouseTask.cargoType (ShuntingLoad / ShuntingUnload)
-			object cargo = t.GetField("cargoType", bf)?.GetValue(task)
-			            ?? t.GetProperty("cargoType", bf)?.GetValue(task);
-			if (cargo != null)
-			{
-				string s = cargo.ToString();
-				if (s != "None" && s != "0") return s;
-			}
-
-			// TransportTask.transportedCargoPerCar — grab first non-empty entry
-			object perCar = t.GetField("transportedCargoPerCar", bf)?.GetValue(task);
-			if (perCar is IEnumerable perCarList)
-			{
-				foreach (var entry in perCarList)
-				{
-					if (entry == null) continue;
-					var et = entry.GetType();
-					object ct = et.GetField("cargoType", bf)?.GetValue(entry)
-					         ?? et.GetProperty("cargoType", bf)?.GetValue(entry);
-					if (ct != null)
-					{
-						string s = ct.ToString();
-						if (s != "None" && s != "0") return s;
-					}
-				}
-			}
-
-			// Recurse
-			object sub = t.GetField("tasks", bf)?.GetValue(task)
-			          ?? t.GetProperty("tasks", bf)?.GetValue(task);
-			if (sub is IEnumerable subTasks)
-			{
-				string found = FindCargoInTasks(subTasks, bf);
-				if (found != null) return found;
-			}
-		}
-		return null;
-	}
-
-	// Cars per job, keyed by job ID. A job's car list is fixed once its chain is
-	// built, so the walk runs once per job rather than once per /locos rebuild.
-	private readonly Dictionary<string, List<string>> _jobCarGuids =
-		new Dictionary<string, List<string>>();
-
-	// Returns the logic-car GUIDs of every car in a job.
-	private List<string> GetCarGuidsFromJob(Job job)
-	{
-		if (job == null) return new List<string>();
-
-		string jobId = job.ID;
-		if (!string.IsNullOrEmpty(jobId)
-			&& _jobCarGuids.TryGetValue(jobId, out List<string> cached))
-			return cached;
-
-		var guids = new List<string>();
+		var d = new JobDetails();
 		try
 		{
 			if (job.tasks != null)
 				foreach (Task task in job.tasks)
-					CollectCarGuids(task, guids, 0);
+					CollectCarGuids(task, d.CarGuids, 0);
+
+			d.Departure   = GetChainDataField(job, "chainOriginYardId");
+			d.Destination = GetChainDataField(job, "chainDestinationYardId");
+			d.Track       = FindDestinationTrack(job);
+			d.Cargo       = FindCargo(job.tasks);
 		}
 		catch (Exception ex)
 		{
-			// A partial walk is not cached, so the next read retries.
-			Main.ModEntry.Logger.Error("[GRDNConnect] GetCarGuidsFromJob: " + ex.Message);
-			return guids;
+			// A partial read is not cached, so the next request retries.
+			Main.ModEntry.Logger.Error($"[GRDNConnect] Job details for {job.ID}: {ex.Message}");
+			return d;
 		}
 
-		if (!string.IsNullOrEmpty(jobId)) _jobCarGuids[jobId] = guids;
-		Main.LogVerbose($"[GRDNConnect] Job '{jobId}': {guids.Count} car(s)");
-		return guids;
+		_jobDetails[job] = d;
+		Main.LogVerbose($"[GRDNConnect] Job '{job.ID}': {d.CarGuids.Count} car(s)");
+		return d;
 	}
 
 	// TaskData is the game's own view of a task, so the cars and any nested tasks
@@ -1297,13 +1154,118 @@ public class GRDNConnectBehaviour : MonoBehaviour
 	}
 
 	// Jobs leave currentJobs when they complete, expire or are abandoned.
-	private void PruneCarGuidCache(HashSet<string> activeJobIds)
+	private void PruneJobDetails(HashSet<Job> live)
 	{
-		List<string> stale = null;
-		foreach (string id in _jobCarGuids.Keys)
-			if (!activeJobIds.Contains(id)) (stale ??= new List<string>()).Add(id);
+		List<Job> stale = null;
+		foreach (Job job in _jobDetails.Keys)
+			if (!live.Contains(job)) (stale ??= new List<Job>()).Add(job);
 
 		if (stale == null) return;
-		foreach (string id in stale) _jobCarGuids.Remove(id);
+		foreach (Job job in stale) _jobDetails.Remove(job);
+	}
+
+	// The track and the cargo stay on reflection because the typed TaskData route
+	// reports different values: a warehouse task's TaskData carries the warehouse
+	// track, which the task object itself does not hold. Each is a field on every
+	// task type the game defines, and the lookups are resolved once per type.
+	private class TaskMembers
+	{
+		public FieldInfo DestinationTrack;
+		public FieldInfo CargoType;
+		public FieldInfo Tasks;
+	}
+
+	private static readonly Dictionary<Type, TaskMembers> _taskMembers =
+		new Dictionary<Type, TaskMembers>();
+
+	private static TaskMembers MembersFor(Type t)
+	{
+		if (_taskMembers.TryGetValue(t, out TaskMembers m)) return m;
+
+		const BindingFlags bf = BindingFlags.Public | BindingFlags.NonPublic
+		                      | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
+		m = new TaskMembers
+		{
+			DestinationTrack = t.GetField("destinationTrack", bf),
+			CargoType        = t.GetField("cargoType", bf),
+			Tasks            = t.GetField("tasks", bf),
+		};
+		_taskMembers[t] = m;
+		return m;
+	}
+
+	// ShuntingLoad and ShuntingUnload report the last destination track, where the
+	// cars end up after the operation rather than the facility spot. Every other
+	// type reports the first.
+	private static string FindDestinationTrack(Job job)
+	{
+		if (job.tasks == null) return null;
+
+		string jobTypeName = ((object)job.jobType).ToString();
+		bool wantLast = jobTypeName == "ShuntingLoad" || jobTypeName == "ShuntingUnload";
+		return FindTrack(job.tasks, wantLast);
+	}
+
+	private static string FindTrack(IEnumerable tasks, bool wantLast)
+	{
+		string found = null;
+
+		foreach (var task in tasks)
+		{
+			if (task == null) continue;
+			TaskMembers m = MembersFor(task.GetType());
+
+			if (m.DestinationTrack?.GetValue(task) is Track track)
+			{
+				string id = track.ID?.FullDisplayID;
+				if (!string.IsNullOrEmpty(id))
+				{
+					if (!wantLast) return id;
+					found = id;
+				}
+			}
+
+			if (m.Tasks?.GetValue(task) is IEnumerable nested)
+			{
+				string inner = FindTrack(nested, wantLast);
+				if (inner != null)
+				{
+					if (!wantLast) return inner;
+					found = inner;
+				}
+			}
+		}
+
+		return found;
+	}
+
+	private static string FindCargo(IEnumerable tasks)
+	{
+		if (tasks == null) return null;
+
+		foreach (var task in tasks)
+		{
+			if (task == null) continue;
+			TaskMembers m = MembersFor(task.GetType());
+
+			string named = CargoName(m.CargoType?.GetValue(task));
+			if (named != null) return named;
+
+			if (m.Tasks?.GetValue(task) is IEnumerable nested)
+			{
+				string found = FindCargo(nested);
+				if (found != null) return found;
+			}
+		}
+
+		return null;
+	}
+
+	// Both spellings of the game's empty cargo value.
+	private static string CargoName(object cargo)
+	{
+		if (cargo == null) return null;
+		string s = cargo.ToString();
+		return s == "None" || s == "0" ? null : s;
 	}
 }
