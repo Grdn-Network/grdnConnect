@@ -35,6 +35,19 @@ internal static class ConnectMpChannel
 
 	internal static void NoteProtocolMismatch() => ProtocolMismatch = true;
 
+	// Session role, kept current by the MPAPI session events. Neither flag is set
+	// in singleplayer or when dv-mp is installed but the transport never armed.
+	private static bool _serverRunning;
+	private static bool _clientRunning;
+
+	internal static void NoteServerRunning(bool running) => _serverRunning = running;
+	internal static void NoteClientRunning(bool running) => _clientRunning = running;
+
+	// True on the host and in singleplayer, false on a pure client. A host runs a
+	// client of its own, so the server flag decides. Every HTTP request and every
+	// stats poll asks, so this stays two field reads.
+	internal static bool IsHostOrSingleplayer() => _serverRunning || !_clientRunning;
+
 	/// <summary>
 	/// Clear per-connection client state. A refusal or a "session open" answer is
 	/// only true of the host that sent it, so both are dropped when the client
@@ -262,6 +275,7 @@ internal static class ConnectMpTransport
 		MPAPI.MultiplayerAPI.ServerStopped += () =>
 		{
 			_server = null;
+			ConnectMpChannel.NoteServerRunning(false);
 			_connectClients.Clear();
 			ConnectMpChannel.ResetBroadcastState();
 		};
@@ -269,6 +283,7 @@ internal static class ConnectMpTransport
 		MPAPI.MultiplayerAPI.ClientStopped += () =>
 		{
 			_client = null;
+			ConnectMpChannel.NoteClientRunning(false);
 			ConnectMpChannel.ResetClientState();
 		};
 
@@ -283,6 +298,7 @@ internal static class ConnectMpTransport
 	private static void OnServerStarted(MPAPI.Interfaces.IServer server)
 	{
 		_server = server;
+		ConnectMpChannel.NoteServerRunning(true);
 		_connectClients.Clear();
 
 		server.RegisterPacket<ConnectConfigRequestV3Packet>((packet, sender) =>
@@ -358,6 +374,7 @@ internal static class ConnectMpTransport
 	private static void OnClientStarted(MPAPI.Interfaces.IClient client)
 	{
 		_client = client;
+		ConnectMpChannel.NoteClientRunning(true);
 		ConnectMpChannel.ResetClientState();
 
 		client.RegisterPacket<ConnectConfigV3Packet>(packet =>
