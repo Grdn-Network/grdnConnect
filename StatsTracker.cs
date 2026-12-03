@@ -120,6 +120,7 @@ public class StatsTracker : MonoBehaviour
         {
             req.uploadHandler   = new UploadHandlerRaw(raw);
             req.downloadHandler = new DownloadHandlerBuffer();
+            req.timeout         = BotCall.RequestTimeoutSeconds;
             req.SetRequestHeader("Content-Type", "application/json");
             if (!string.IsNullOrEmpty(secret))
                 req.SetRequestHeader("x-secret", secret);

@@ -26,10 +26,6 @@ public class ModSyncSender : MonoBehaviour
 {
     internal static ModSyncSender Instance;
 
-    // UnityWebRequest waits indefinitely by default, so a stalled connection would
-    // keep this coroutine alive for the session.
-    private const int RequestTimeoutSeconds = 15;
-
     // ReadReleases runs on the main thread, so a large body would cost a frame.
     // Real manifests are about 1 KB.
     private const int MaxManifestBytes = 64 * 1024;
@@ -221,7 +217,7 @@ public class ModSyncSender : MonoBehaviour
         {
             req.uploadHandler   = new UploadHandlerRaw(raw);
             req.downloadHandler = new DownloadHandlerBuffer();
-            req.timeout         = RequestTimeoutSeconds;
+            req.timeout         = BotCall.RequestTimeoutSeconds;
             req.SetRequestHeader("Content-Type", "application/json");
             if (!string.IsNullOrEmpty(secret))
                 req.SetRequestHeader("x-secret", secret);
@@ -399,7 +395,7 @@ public class ModSyncSender : MonoBehaviour
                 continue;
 
             job.Request         = UnityWebRequest.Get(manifest);
-            job.Request.timeout = RequestTimeoutSeconds;
+            job.Request.timeout = BotCall.RequestTimeoutSeconds;
             job.Operation       = job.Request.SendWebRequest();
         }
 

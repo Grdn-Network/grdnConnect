@@ -31,6 +31,10 @@ internal sealed class BotCallResult
 
 internal static class BotCall
 {
+	// UnityWebRequest waits indefinitely by default, so a stalled connection
+	// would keep the calling coroutine alive for the session.
+	internal const int RequestTimeoutSeconds = 15;
+
 	/// <summary>
 	/// Routes a client may ask the host to call for it. The host spends its own
 	/// token on these, so anything added here is something any player in the
@@ -81,6 +85,7 @@ internal static class BotCall
 		{
 			req.uploadHandler   = new UploadHandlerRaw(raw);
 			req.downloadHandler = new DownloadHandlerBuffer();
+			req.timeout         = RequestTimeoutSeconds;
 			req.SetRequestHeader("Content-Type", "application/json");
 			if (!string.IsNullOrEmpty(secret))
 				req.SetRequestHeader("x-secret", secret);

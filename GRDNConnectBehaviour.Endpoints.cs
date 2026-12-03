@@ -259,8 +259,8 @@ public partial class GRDNConnectBehaviour
 
 		// A config is an address together with the token to use on it. Half a body
 		// would pair one with whatever the host already held, so both must be present.
-		// An empty secret counts as present and clears the stored token.
-		if (string.IsNullOrEmpty(botUrl) || secret == null)
+		// An empty secret would read as absent and fall back to connect.cfg's.
+		if (string.IsNullOrEmpty(botUrl) || string.IsNullOrEmpty(secret))
 		{
 			LogIncompletePush();
 			SendJson(res, 400, "{\"error\":\"session config needs both botUrl and secret\"}");
@@ -282,8 +282,7 @@ public partial class GRDNConnectBehaviour
 		// The bot also sends "clientSecret". Nothing reads it: a client asks the host
 		// to make its bot calls, so the only token in play is this host's.
 
-		_sessionBotUrl = accepted;
-		// An empty secret clears the stored token.
+		_sessionBotUrl    = accepted;
 		_sessionBotSecret = secret;
 
 		// Safe to call either way: it no-ops when there is no channels key.
