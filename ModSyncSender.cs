@@ -1,8 +1,9 @@
 // ModSyncSender.cs
 // BETA. Scans the host's installed UMM mods, classifies each with DVMP's
 // ModCompatibilityManager, and POSTs the list to the bot's /mod-sync. Host only,
-// and only from the UMM settings button. The bot gates the endpoint behind
-// MOD_SYNC_BETA, so it is a no-op there until that is enabled.
+// from the UMM settings button or a session-config push carrying modSync. The
+// bot gates the endpoint behind MOD_SYNC_BETA, so it is a no-op there until that
+// is enabled.
 //
 // DVMP MultiplayerCompatibility to bot section:
 //   All / Undefined / (no info) -> required
@@ -157,10 +158,40 @@ public class ModSyncSender : MonoBehaviour
             Main.ModEntry.Logger.Warning("[ModSync] No bot URL configured.");
             return;
         }
-        StartCoroutine(SendScan(botUrl));
+        StartCoroutine(SendScan(botUrl, false));
     }
 
-    private IEnumerator SendScan(string botUrl)
+    // ── Trigger (from a session-config push carrying modSync) ───────────────────
+    internal void TriggerFromBot()
+    {
+        if (!GRDNConnectBehaviour.IsHostOrSingleplayer()) return;
+
+        string botUrl = GRDNConnectBehaviour.ActiveBotUrl?.TrimEnd('/');
+        if (string.IsNullOrEmpty(botUrl)) return;
+
+        StartCoroutine(SendScan(botUrl, true));
+    }
+
+    // The list the bot last accepted. The bot pushes on a timer, so a host whose
+    // mods have not changed must cost no manifest fetches and no log lines.
+    private static string _lastAcceptedScan;
+
+    // id, version and category are all the bot stores, so nothing else makes a
+    // scan worth resending.
+    private static string Fingerprint(
+        List<UnityModManager.ModEntry> included,
+        Dictionary<string, string> category)
+    {
+        var rows = new List<string>(included.Count);
+        foreach (var entry in included)
+            rows.Add(entry.Info.Id + "\u0000" + (entry.Info.Version ?? "")
+                     + "\u0000" + category[entry.Info.Id]);
+
+        rows.Sort(StringComparer.Ordinal);
+        return string.Join("\u0001", rows.ToArray());
+    }
+
+    private IEnumerator SendScan(string botUrl, bool skipUnchanged)
     {
         string secret = GRDNConnectBehaviour.ActiveBotSecret ?? "";
         string url    = botUrl + "/mod-sync";
@@ -168,6 +199,13 @@ public class ModSyncSender : MonoBehaviour
         var included = new List<UnityModManager.ModEntry>();
         var category = new Dictionary<string, string>();
         ClassifyMods(included, category);
+
+        string stamp = Fingerprint(included, category);
+        if (skipUnchanged && stamp == _lastAcceptedScan)
+        {
+            Main.LogVerbose("[ModSync] Mod list unchanged since the bot's last scan.");
+            yield break;
+        }
 
         // Links are resolved before the body is built, because a mod whose
         // HomePage gives nothing usable needs its manifest fetched first.
@@ -191,9 +229,18 @@ public class ModSyncSender : MonoBehaviour
             yield return req.SendWebRequest();
 
             if (req.error != null)
+            {
                 Main.ModEntry.Logger.Warning($"[ModSync] Push failed: {req.error}");
+            }
             else
+            {
+                // The bot answers 503 while MOD_SYNC_BETA is off, so a gated push must
+                // not suppress the next scan.
+                if (req.responseCode >= 200 && req.responseCode < 300)
+                    _lastAcceptedScan = stamp;
+
                 Main.ModEntry.Logger.Log($"[ModSync] Bot replied: {req.downloadHandler.text}");
+            }
         }
     }
 

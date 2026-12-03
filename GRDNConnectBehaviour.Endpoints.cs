@@ -299,6 +299,11 @@ public partial class GRDNConnectBehaviour
 			RadioIntegration.SessionChannelsJson ?? HostConfig.RadioChannelsJson ?? "[]");
 
 		SendJson(res, 200, "{\"ok\":true}");
+
+		// After the response: a scan classifies every installed mod, and the bot is
+		// still holding this request open until the body is written.
+		if (ExtractJsonString(json, "modSync") == "1")
+			ModSyncSender.Instance?.TriggerFromBot();
 	}
 
 	// ── Session config accessors for the MP packet channel ────────────────────
