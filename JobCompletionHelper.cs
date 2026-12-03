@@ -30,6 +30,7 @@ public static class JobCompletionHelper
 
 				float wage = currentJob.GetWageForTheJob();
 
+				RefreshTaskState(currentJob);
 				JobState val = instance.TryToCompleteAJob(currentJob);
 
 				if ((int)val == 2)
@@ -48,7 +49,7 @@ public static class JobCompletionHelper
 						Pay(wage, jobId);
 						return (true, null, wage);
 					}
-					return (false, "Cars are not at the destination track (relaxed completion also failed)" + DiagSuffix(currentJob), 0f);
+					return (false, RelaxedFailure(currentJob), 0f);
 				}
 
 				string reason = ((int)val == 1
@@ -67,6 +68,28 @@ public static class JobCompletionHelper
 			Debug.LogError((object)("[GRDNConnect] TryCompleteJob threw: " + ex.Message));
 			return (false, ex.Message, 0f);
 		}
+	}
+
+	// The game drives task state only from JobsManager.AdvanceTime, and the job
+	// validator just reads it, so a car spotted since the last tick still counts as
+	// undelivered. Sequential and parallel tasks pass this down to their children.
+	private static void RefreshTaskState(Job job)
+	{
+		if (job.tasks == null) return;
+
+		foreach (Task task in job.tasks)
+			task?.UpdateTaskState();
+	}
+
+	// Once every car is on its destination track, what a transport task still wants
+	// is one coupled train, stopped, with a handbrake on a car that is not a loco.
+	private static string RelaxedFailure(Job job)
+	{
+		string diag = BuildCompletionDiagnostic(job);
+		return string.IsNullOrEmpty(diag)
+			? "Cars are at the destination track, so something else is unfinished: couple "
+			  + "them into one train, bring it to a stop, and apply a handbrake on one of them"
+			: "Cars are not at the destination track (relaxed completion also failed): " + diag;
 	}
 
 	/// <summary>
@@ -95,29 +118,17 @@ public static class JobCompletionHelper
 
 			foreach (var (car, dest) in moves)
 			{
-				var ct = ((object)car).GetType();
-				var trackField = ct.GetField("_currentTrack", bf);
-				if (trackField == null) continue;
+				if (dest == null) continue;
 
-				Track oldTrack = car.CurrentTrack;
-				if (oldTrack != null)
-				{
-					var ot = ((object)oldTrack).GetType();
-					(ot.GetField("currentCarsFullyOnTrack",    bf)?.GetValue(oldTrack) as System.Collections.IList)?.Remove(car);
-					(ot.GetField("currentCarsPartiallyOnTrack", bf)?.GetValue(oldTrack) as System.Collections.IList)?.Remove(car);
-				}
+				// Both bogies: Car moves CurrentTrack, and the track's own car lists with
+				// it, only once the two agree on a track.
+				car.UpdateFrontBogieTrack(dest);
+				car.UpdateRearBogieTrack(dest);
 
-				trackField.SetValue(car, dest);
-
-				if (dest != null)
-				{
-					var dt = ((object)dest).GetType();
-					(dt.GetField("currentCarsFullyOnTrack", bf)?.GetValue(dest) as System.Collections.IList)?.Add(car);
-				}
-
-				Main.LogVerbose($"[GRDNConnect] Relaxed: spotted {car.ID} → {dest?.ID?.FullDisplayID ?? "?"}");
+				Main.LogVerbose($"[GRDNConnect] Relaxed: spotted {car.ID} → {dest.ID?.FullDisplayID ?? "?"}");
 			}
 
+			RefreshTaskState(job);
 			JobState val = mgr.TryToCompleteAJob(job);
 			return (int)val == 2;
 		}
