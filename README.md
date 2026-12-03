@@ -29,7 +29,7 @@ In UMM's settings for GRDN Connect. All of them apply straight away.
 | Realistic Radio | off | You have to be in a loco to switch Discord voice channel with the radio. |
 | Verbose Logging | off | Extra per-job and per-request log lines. Leave it off during ops. Errors and warnings always log. |
 
-**Sync mods to bot (beta):** host only, during an op. Sends your installed mods to the bot's Auto Sync list. The bot has to have the beta switched on.
+**Sync mods to bot (beta):** host only, during an op. Sends your installed mods to the bot's Auto Sync list. The bot has to have the beta switched on. You rarely need the button: while Auto Sync is the bot's active preset, the bot asks for the list itself at Start Op and every 10 minutes, and nothing is sent while your mods are unchanged. Press it if the bot's list comes up empty.
 
 ## connect.cfg
 
